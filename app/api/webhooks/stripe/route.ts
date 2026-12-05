@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
+import { FieldValue } from "firebase-admin/firestore";
+import { adminDb } from "@/lib/firebase-admin";
 import { stripe } from "@/lib/stripe";
-import { db } from "@/lib/firebase";
-import { doc, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 import Stripe from "stripe";
-
 
 export async function POST(req: Request) {
   const body = await req.text();
@@ -41,30 +40,35 @@ export async function POST(req: Request) {
           const nextDate = new Date();
           nextDate.setMonth(nextDate.getMonth() + 1);
 
-          await updateDoc(doc(db, "merchants", merchantId), {
+          await adminDb.collection("merchants").doc(merchantId).update({
             "subscription.status": "active",
             "subscription.stripeCustomerId": session.customer as string,
             "subscription.stripeSubscriptionId": session.subscription as string,
             "subscription.validUntil": nextDate.toLocaleDateString("el-GR"),
-            "subscription.updatedAt": serverTimestamp(),
+            "subscription.updatedAt": FieldValue.serverTimestamp(),
           });
         }
 
-        if (session.metadata?.type === "consumer_unlimited" && session.metadata?.userId) {
-          await setDoc(
-            doc(db, "users", session.metadata.userId),
-            {
-              consumerSubscription: {
-                status: "active",
-                plan: "unlimited",
-                price: 3,
-                stripeCustomerId: session.customer,
-                stripeSubscriptionId: session.subscription,
-                updatedAt: Date.now(),
+        if (
+          session.metadata?.type === "consumer_unlimited" &&
+          session.metadata?.userId
+        ) {
+          await adminDb
+            .collection("users")
+            .doc(session.metadata.userId)
+            .set(
+              {
+                consumerSubscription: {
+                  status: "active",
+                  plan: "unlimited",
+                  price: 3,
+                  stripeCustomerId: session.customer as string,
+                  stripeSubscriptionId: session.subscription as string,
+                  updatedAt: Date.now(),
+                },
               },
-            },
-            { merge: true }
-          );
+              { merge: true }
+            );
         }
 
         break;
@@ -81,10 +85,10 @@ export async function POST(req: Request) {
           const nextDate = new Date();
           nextDate.setMonth(nextDate.getMonth() + 1);
 
-          await updateDoc(doc(db, "merchants", merchantId), {
+          await adminDb.collection("merchants").doc(merchantId).update({
             "subscription.status": "active",
             "subscription.validUntil": nextDate.toLocaleDateString("el-GR"),
-            "subscription.updatedAt": serverTimestamp(),
+            "subscription.updatedAt": FieldValue.serverTimestamp(),
           });
         }
         break;
@@ -93,14 +97,29 @@ export async function POST(req: Request) {
       // 3. Αποτυχία πληρωμής ή ακύρωση συνδρομής
       case "customer.subscription.deleted":
       case "invoice.payment_failed": {
-        const objectData = event.data.object as { metadata?: { merchantId?: string } };
+        const objectData = event.data.object as {
+          metadata?: { merchantId?: string; userId?: string };
+        };
         const merchantId = objectData.metadata?.merchantId;
+        const userId = objectData.metadata?.userId;
 
         if (merchantId) {
-          await updateDoc(doc(db, "merchants", merchantId), {
+          await adminDb.collection("merchants").doc(merchantId).update({
             "subscription.status": "past_due",
-            "subscription.updatedAt": serverTimestamp(),
+            "subscription.updatedAt": FieldValue.serverTimestamp(),
           });
+        }
+
+        if (userId) {
+          await adminDb.collection("users").doc(userId).set(
+            {
+              consumerSubscription: {
+                status: "past_due",
+                updatedAt: Date.now(),
+              },
+            },
+            { merge: true }
+          );
         }
         break;
       }
@@ -111,7 +130,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ received: true });
   } catch (err) {
-    console.error("Error updating merchant subscription in Firestore:", err);
+    console.error("Error updating subscription in Firestore:", err);
     return NextResponse.json(
       { error: "Failed to process webhook event" },
       { status: 500 }

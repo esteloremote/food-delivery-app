@@ -12,6 +12,7 @@
     "@stripe/stripe-js": "^10.2.1",
     "@yudiel/react-qr-scanner": "^2.6.0",
     "firebase": "^13.4.0",
+    "firebase-admin": "^14.5.1",
     "html5-qrcode": "^2.3.8",
     "leaflet": "^1.9.4",
     "next": "^16.4.6",
