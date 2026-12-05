@@ -28,6 +28,12 @@ export async function POST(req: Request) {
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
       customer_email: userEmail,
+      subscription_data: {
+        metadata: {
+          userId,
+          type: "consumer_unlimited",
+        },
+      },
       line_items: [
         {
           price_data: {

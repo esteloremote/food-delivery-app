@@ -903,6 +903,23 @@ export default function Home() {
     }
 
     setIsSubmitting(true);
+
+    // Έλεγχος μηνιαίου πλάνου (3 μήνες δωρεάν / 3 εισιτήρια/μήνα / Unlimited €3)
+    try {
+      const quota = await checkConsumerTicketQuota(currentUser.uid);
+      if (!quota.canBook) {
+        alert(
+          quota.reason ||
+            "Έφτασες το μηνιαίο όριο εισιτηρίων. Αναβάθμισε σε Απεριόριστα (€3/μήνα) από τις Ρυθμίσεις Λογαριασμού!"
+        );
+        setIsSubmitting(false);
+        router.push("/account");
+        return;
+      }
+    } catch (quotaErr) {
+      console.warn("Quota check warning:", quotaErr);
+    }
+
     const cleanPrefix = selectedVenue.name.substring(0, 3).toUpperCase();
     const code = `${cleanPrefix}-${Math.floor(1000 + Math.random() * 9000)}`;
     const todayDate = new Date().toLocaleDateString("el-GR");
@@ -919,9 +936,9 @@ export default function Home() {
       const activeTodayCount = userTodayBookings.filter(
         (b) => b.status === "confirmed"
       ).length;
-      if (activeTodayCount >= 2) {
+      if (activeTodayCount >= 3) {
         alert(
-          "Έχετε φτάσει το μέγιστο όριο (2 ενεργά tickets ανά ημέρα). Εξαργυρώστε ή ακυρώστε μία κράτηση για να συνεχίσετε."
+          "Έχετε φτάσει το μέγιστο όριο (3 ενεργά tickets ανά ημέρα). Εξαργυρώστε ή ακυρώστε μία κράτηση για να συνεχίσετε."
         );
         setIsSubmitting(false);
         return;

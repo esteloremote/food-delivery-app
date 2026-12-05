@@ -54,7 +54,7 @@ export function ConsumerPlanCard({
             {quota.tier === "unlimited_paid" && "⭐ Unlimited (€3/μήνα) — Ενεργό"}
             {quota.tier === "trial_3m" && "🎉 3 Μήνες Δωρεάν Απεριόριστα"}
             {quota.tier === "basic_3_per_month" &&
-              `🎟️ Βασικό Πλάνο (${quota.usedThisMonth}/${quota.limit} εισιτήρια αυτόν τον μήνα)`}
+              `🎟️ Βασικό Πλάνο — Απομένουν ${Math.max(0, (quota.limit ?? 3) - quota.usedThisMonth)} από ${quota.limit} εισιτήρια αυτόν τον μήνα`}
           </h2>
           <p className="text-xs text-text-muted mt-1">
             {quota.tier === "unlimited_paid"
@@ -64,8 +64,8 @@ export function ConsumerPlanCard({
               : "Αναβάθμισε με €3/μήνα για απεριόριστα εισιτήρια & QR codes χωρίς μηνιαίο όριο."}
           </p>
         </div>
-
-        {quota.tier !== "unlimited_paid" && (
+        {quota.tier === "basic_3_per_month" && (
+        /* {quota.tier !== "unlimited_paid" && ( */
           <button
             type="button"
             disabled={loadingCheckout}

@@ -98,16 +98,30 @@ export async function POST(req: Request) {
       case "customer.subscription.deleted":
       case "invoice.payment_failed": {
         const objectData = event.data.object as {
+          customer?: string;
           metadata?: { merchantId?: string; userId?: string };
         };
         const merchantId = objectData.metadata?.merchantId;
-        const userId = objectData.metadata?.userId;
+        let userId = objectData.metadata?.userId;
 
         if (merchantId) {
           await adminDb.collection("merchants").doc(merchantId).update({
             "subscription.status": "past_due",
             "subscription.updatedAt": FieldValue.serverTimestamp(),
           });
+        }
+
+        // Αν λείπει το userId από τα metadata, ψάχνουμε τον χρήστη με το stripeCustomerId
+        if (!userId && objectData.customer) {
+          const userSnap = await adminDb
+            .collection("users")
+            .where("consumerSubscription.stripeCustomerId", "==", objectData.customer)
+            .limit(1)
+            .get();
+
+          if (!userSnap.empty) {
+            userId = userSnap.docs[0].id;
+          }
         }
 
         if (userId) {
