@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { stripe } from "@/lib/stripe";
 import { db } from "@/lib/firebase";
-import { doc, updateDoc, serverTimestamp } from "firebase/firestore";
+import { doc, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 import Stripe from "stripe";
+
 
 export async function POST(req: Request) {
   const body = await req.text();
@@ -48,6 +49,24 @@ export async function POST(req: Request) {
             "subscription.updatedAt": serverTimestamp(),
           });
         }
+
+        if (session.metadata?.type === "consumer_unlimited" && session.metadata?.userId) {
+          await setDoc(
+            doc(db, "users", session.metadata.userId),
+            {
+              consumerSubscription: {
+                status: "active",
+                plan: "unlimited",
+                price: 3,
+                stripeCustomerId: session.customer,
+                stripeSubscriptionId: session.subscription,
+                updatedAt: Date.now(),
+              },
+            },
+            { merge: true }
+          );
+        }
+
         break;
       }
 

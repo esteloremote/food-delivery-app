@@ -24,8 +24,8 @@ export async function POST(request: Request) {
           price_data: {
             currency: "eur",
             product_data: {
-              name: `HappySeats Business - ${venueName || "Συνδρομή Καταστήματος"}`,
-              description: "Μηνιαία συνδρομή προβολής, κρατήσεων & 1-Tap κονσόλας HappySeats.",
+              name: `Boost Out Business - ${venueName || "Συνδρομή Καταστήματος"}`,
+              description: "Μηνιαία συνδρομή προβολής, κρατήσεων & 1-Tap κονσόλας Boost Out.",
             },
             unit_amount: Math.round(monthlyPrice * 100), // σε λεπτά του ευρώ (49€ = 4900)
             recurring: {

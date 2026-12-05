@@ -141,7 +141,7 @@ export default function MerchantProfilePage() {
       if (list.length > 0) {
         const savedId =
           typeof window !== "undefined"
-            ? localStorage.getItem("happyseats_merchant_venueId")
+            ? localStorage.getItem("Boost Out_merchant_venueId")
             : null;
         const targetId = list.find((v) => v.id === savedId)?.id || list[0].id;
         setSelectedVenueId(targetId);

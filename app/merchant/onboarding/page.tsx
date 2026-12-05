@@ -11,7 +11,7 @@ export default function MerchantOnboardingLockedPage() {
           Καταχώριση μέσω Διαχειριστή
         </h1>
         <p className="text-xs text-text-muted leading-relaxed">
-          Η προσθήκη νέου καταστήματος στο HappySeats πραγματοποιείται αποκλειστικά από τη διαχείριση της πλατφόρμας κατόπιν ενεργοποίησης της μηνιαίας συνδρομής καταστήματος.
+          Η προσθήκη νέου καταστήματος στο Boost Out πραγματοποιείται αποκλειστικά από τη διαχείριση της πλατφόρμας κατόπιν ενεργοποίησης της μηνιαίας συνδρομής καταστήματος.
         </p>
         <div className="flex flex-col gap-2 pt-2">
           <Link
@@ -21,7 +21,7 @@ export default function MerchantOnboardingLockedPage() {
             ← Επιστροφή στο Merchant Dashboard
           </Link>
           <a
-            href="mailto:partners@happyseats.gr?subject=Προσθήκη%20Νέου%20Καταστήματος"
+            href="mailto:partners@Boost Out.gr?subject=Προσθήκη%20Νέου%20Καταστήματος"
             className="w-full py-2.5 bg-subtle hover:bg-border-theme text-text-main rounded-xl text-xs font-semibold transition border border-border-theme"
           >
             Επικοινωνία με το Τμήμα Συνεργατών

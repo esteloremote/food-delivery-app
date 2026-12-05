@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "HappySeats - Yield Dining Deals",
-    short_name: "HappySeats",
+    name: "Boost Out - Yield Dining Deals",
+    short_name: "Boost Out",
     description: "Κλείσε τραπέζι τις σωστές ώρες, κέρδισε έκπτωση",
     start_url: "/",
     display: "standalone",

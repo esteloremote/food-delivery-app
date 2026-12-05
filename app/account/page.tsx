@@ -1,5 +1,6 @@
 "use client";
 
+import { ConsumerPlanCard } from "@/components/ConsumerPlanCard";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -205,7 +206,7 @@ export default function AccountSettingsPage() {
       const merchantSnap = await getDoc(doc(db, "merchants", user.uid));
       if (merchantSnap.exists()) {
         setDeleteError(
-          "Ο λογαριασμός σου συνδέεται με προφίλ Συνεργάτη (Επιχείρηση). Για ακύρωση συνδρομής και διαγραφή, επικοινώνησε με την υποστήριξη του HappySeats."
+          "Ο λογαριασμός σου συνδέεται με προφίλ Συνεργάτη (Επιχείρηση). Για ακύρωση συνδρομής και διαγραφή, επικοινώνησε με την υποστήριξη του Boost Out."
         );
         setIsDeleting(false);
         return;
@@ -214,8 +215,8 @@ export default function AccountSettingsPage() {
       await deleteDoc(doc(db, "users", user.uid));
       await deleteUser(user);
 
-      localStorage.removeItem("happyseats_tickets");
-      localStorage.removeItem("happyseats_microzone_pass");
+      localStorage.removeItem("Boost Out_tickets");
+      localStorage.removeItem("Boost Out_microzone_pass");
 
       router.replace("/");
     } catch (err: unknown) {
@@ -252,18 +253,21 @@ export default function AccountSettingsPage() {
             <p className="text-xs text-text-muted">Διαχείριση προφίλ, πάσου & ασφάλειας</p>
           </div>
           <Link
-            href="/"
+            href="/explore"
             className="text-xs font-bold px-3 py-2 bg-card border border-border-theme rounded-xl hover:bg-subtle transition"
           >
-            ← Αρχική
+            ← Προσφορές
           </Link>
         </header>
 
-        {message && (
+{message && (
           <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-xs font-bold">
             {message}
           </div>
         )}
+
+        {/* Πλάνο Εισιτηρίων Boost Out & Αναβάθμιση €3/μήνα */}
+        <ConsumerPlanCard userId={user.uid} userEmail={user.email || ""} />
 
         {/* Κάρτα VIP Streak */}
         <section className="bg-card border border-border-theme rounded-3xl p-5 flex items-center justify-between shadow-sm">

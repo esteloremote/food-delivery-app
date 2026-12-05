@@ -89,8 +89,8 @@ export default function MerchantScanPage() {
 
   const verifyTicket = async (rawCode: string) => {
     let cleanCode = rawCode.trim();
-    if (cleanCode.startsWith("HAPPYSEATS:")) {
-      cleanCode = cleanCode.replace("HAPPYSEATS:", "").split("|")[0];
+    if (cleanCode.startsWith("Boost Out:")) {
+      cleanCode = cleanCode.replace("Boost Out:", "").split("|")[0];
     }
 
     if (!cleanCode) return;

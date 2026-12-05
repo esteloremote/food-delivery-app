@@ -114,7 +114,7 @@ export default function MerchantAuthPage() {
       <div className="w-full max-w-md space-y-6">
         <div className="text-center space-y-2">
           <Link href="/" className="inline-block text-2xl font-black text-brand tracking-tight">
-            HappySeats
+            Boost Out
           </Link>
           <div className="inline-block bg-brand-light text-brand-text text-[11px] font-bold px-3 py-1 rounded-full border border-brand-border block w-fit mx-auto">
             Πύλη Συνεργατών Εστίασης

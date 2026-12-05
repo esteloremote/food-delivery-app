@@ -1,5 +1,6 @@
 "use client";
 
+import { checkConsumerTicketQuota } from "@/lib/consumerQuota";
 import { useState, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -121,6 +122,13 @@ export default function VenueProfilePage({
       return;
     }
 
+    const quota = await checkConsumerTicketQuota(currentUser.uid);
+    if (!quota.canBook) {
+      alert(quota.reason);
+      // Εδώ μπορούμε να ανοίγουμε και Stripe Checkout για €3/μήνα
+      return;
+    }
+
     setIsSubmitting(true);
     const cleanPrefix = venue.name.substring(0, 3).toUpperCase();
     const code = `${cleanPrefix}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -157,10 +165,10 @@ export default function VenueProfilePage({
         });
       });
 
-      const stored = localStorage.getItem("happyseats_tickets");
+      const stored = localStorage.getItem("Boost Out_tickets");
       const existing = stored ? JSON.parse(stored) : [];
       if (!existing.includes(code)) {
-        localStorage.setItem("happyseats_tickets", JSON.stringify([code, ...existing]));
+        localStorage.setItem("Boost Out_tickets", JSON.stringify([code, ...existing]));
       }
 
       setBookingSuccessCode(code);
@@ -193,10 +201,10 @@ export default function VenueProfilePage({
           Το κατάστημα που αναζητάτε δεν δέχεται κρατήσεις αυτή τη στιγμή ή έχει αφαιρεθεί.
         </p>
         <Link
-          href="/"
+          href="/explore"
           className="px-4 py-2 bg-brand text-white rounded-xl text-xs font-bold shadow-sm"
         >
-          ← Επιστροφή στην Αρχική
+          ← Επιστροφή
         </Link>
       </div>
     );
@@ -217,7 +225,7 @@ export default function VenueProfilePage({
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
         <div className="absolute top-6 left-6 right-6 max-w-5xl mx-auto flex justify-between items-center">
           <Link
-            href="/"
+            href="/explore"
             className="px-3.5 py-2 bg-card/90 hover:bg-card text-text-main backdrop-blur-md rounded-xl text-xs font-semibold border border-border-theme transition shadow-sm"
           >
             ← Επιστροφή

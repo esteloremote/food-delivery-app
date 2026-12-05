@@ -12,9 +12,10 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: "HappySeats - Happy Hour Dining & Deals",
-  description: "Κλείσε τραπέζι τις σωστές ώρες, κέρδισε έκπτωση έως και 50%",
+export const metadata = {
+  title: "Boost Out | Eat · Drink · Save — Off-Peak Discounts",
+  description:
+    "Δυναμικές εκπτώσεις σε πραγματικό χρόνο για εστιατόρια, καφέ & μπαρ.",
 };
 
 export default function RootLayout({

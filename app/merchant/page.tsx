@@ -19,7 +19,7 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
-import { VIBE_OPTIONS } from "@/app/page";
+import { VIBE_OPTIONS } from "@/app/explore/page";
 import type { TableStatus } from "@/components/VenueMap";
 import { PLAN_LIST, SUBSCRIPTION_PLANS, SubscriptionPlanId } from "@/lib/plans";
 
@@ -171,7 +171,7 @@ export default function MerchantDashboard() {
   const [addVenueArea, setAddVenueArea] = useState("");
   const [addVenueAddress, setAddVenueAddress] = useState("");
   const [addVenueCategory, setAddVenueCategory] = useState(CATEGORIES[0]);
-  const [addVenuePlan, setAddVenuePlan] = useState<SubscriptionPlanId>("biannual");
+  const [addVenuePlan, setAddVenuePlan] = useState<SubscriptionPlanId>("launch_free_6m");
   const [submittingVenue, setSubmittingVenue] = useState(false);
 
   // 1. Αυστηρός έλεγχος: Είναι συνδεδεμένος ΚΑΙ είναι καταχωρημένος ως Merchant;
@@ -272,7 +272,7 @@ export default function MerchantDashboard() {
         if (list.length > 0) {
           const savedId =
             typeof window !== "undefined"
-              ? localStorage.getItem("happyseats_merchant_venueId")
+              ? localStorage.getItem("Boost Out_merchant_venueId")
               : null;
           const matched = list.find((v) => v.id === savedId) || list[0];
           setSelectedVenue(matched);
@@ -446,7 +446,7 @@ export default function MerchantDashboard() {
       currentUser.email ||
       ""
     ).toLowerCase();
-    const paymentReference = `HS-${new Date().getFullYear()}-${Math.floor(
+    const paymentReference = `BO-${new Date().getFullYear()}-${Math.floor(
       1000 + Math.random() * 9000
     )}`;
 
@@ -712,8 +712,8 @@ export default function MerchantDashboard() {
                 const v = venues.find((item) => item.id === e.target.value);
                 if (v) {
                   setSelectedVenue(v);
-                  localStorage.setItem("happyseats_merchant_venueId", v.id);
-                  localStorage.setItem("happyseats_merchant_venueName", v.name);
+                  localStorage.setItem("Boost Out_merchant_venueId", v.id);
+                  localStorage.setItem("Boost Out_merchant_venueName", v.name);
                 }
               }}
               className="bg-card border-2 border-brand text-brand-text font-bold text-xs rounded-xl px-3 py-2 focus:outline-none cursor-pointer shadow-sm"
@@ -764,10 +764,10 @@ export default function MerchantDashboard() {
           </button>
           
           <Link
-            href="/"
+            href="/explore"
             className="px-3.5 py-2.5 bg-card hover:bg-subtle text-text-main border border-border-theme text-xs font-semibold rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-sm"
           >
-            ← Αρχική
+            ← Προσφορές
           </Link>
 
         </div>

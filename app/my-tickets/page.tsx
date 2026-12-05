@@ -69,12 +69,12 @@ const router = useRouter();
   }, [currentUser]);
 
   const handleShare = async (ticket: BookingRecord) => {
-    const shareText = `🍽️ Έκλεισα τραπέζι στο "${ticket.venueName}" μέσω HappySeats!\n📅 Ημερομηνία: ${ticket.date}\n⏰ Ώρα: ${ticket.timeWindow}\n👥 Άτομα: ${ticket.partySize}\n🎁 Έκπτωση: ${ticket.discount}\n🎟️ Κωδικός Κράτησης: ${ticket.ticketCode}\n\nΡαντεβού εκεί!`;
+    const shareText = `🍽️ Έκλεισα τραπέζι στο "${ticket.venueName}" μέσω Boost Out!\n📅 Ημερομηνία: ${ticket.date}\n⏰ Ώρα: ${ticket.timeWindow}\n👥 Άτομα: ${ticket.partySize}\n🎁 Έκπτωση: ${ticket.discount}\n🎟️ Κωδικός Κράτησης: ${ticket.ticketCode}\n\nΡαντεβού εκεί!`;
 
     if (navigator.share) {
       try {
         await navigator.share({
-          title: `Κράτηση HappySeats - ${ticket.venueName}`,
+          title: `Κράτηση Boost Out - ${ticket.venueName}`,
           text: shareText,
         });
       } catch (err) {
@@ -98,8 +98,8 @@ if (!authChecked || !currentUser) {
     <div className="min-h-screen bg-surface text-text-main p-6">
       <header className="max-w-4xl mx-auto flex items-center justify-between pb-6 border-b border-border-theme">
         <div>
-          <Link href="/" className="text-xs text-text-muted hover:text-text-main transition font-medium">
-            ← Επιστροφή στην Αρχική
+          <Link href="/explore" className="text-xs text-text-muted hover:text-text-main transition font-medium">
+            ← Επιστροφή
           </Link>
           <h1 className="text-2xl font-black text-text-main mt-1">🎟️ Τα Εισιτήριά μου</h1>
         </div>
@@ -154,7 +154,7 @@ if (!authChecked || !currentUser) {
             </p>
             <div className="pt-2">
               <Link
-                href="/"
+                href="/explore"
                 className="inline-block px-5 py-2.5 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-xs transition shadow-sm"
               >
                 Αναζήτηση Προσφορών →
@@ -198,7 +198,7 @@ if (!authChecked || !currentUser) {
 
                     <div className="bg-subtle border border-border-theme p-2.5 rounded-xl shrink-0">
                       <QRCodeSVG
-                        value={`HAPPYSEATS:${t.ticketCode}|${t.venueName}|${t.partySize}P`}
+                        value={`Boost Out:${t.ticketCode}|${t.venueName}|${t.partySize}P`}
                         size={90}
                       />
                     </div>

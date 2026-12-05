@@ -5,6 +5,7 @@ import Link from "next/link";
 import { collection, addDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { PLAN_LIST, SUBSCRIPTION_PLANS, SubscriptionPlanId } from "@/lib/plans";
+import { BoostOutLogo } from "@/components/BoostOutLogo";
 
 const CATEGORIES = [
   "Ελληνική Ταβέρνα",
@@ -17,8 +18,7 @@ const CATEGORIES = [
   "Άλλο",
 ];
 
-export default function PartnerApplyPage() {
-  // Στοιχεία Επιχείρησης & Επικοινωνίας
+export default function MerchantApplyPage() {
   const [companyName, setCompanyName] = useState("");
   const [vatNumber, setVatNumber] = useState("");
   const [taxOffice, setTaxOffice] = useState("");
@@ -26,42 +26,34 @@ export default function PartnerApplyPage() {
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
 
-  // Στοιχεία Καταστήματος
   const [venueName, setVenueName] = useState("");
   const [venueArea, setVenueArea] = useState("");
   const [venueAddress, setVenueAddress] = useState("");
   const [venueCategory, setVenueCategory] = useState(CATEGORIES[0]);
   const [notes, setNotes] = useState("");
 
-  // Πακέτο Συνδρομής
-  const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanId>("biannual");
+  const [selectedPlan, setSelectedPlan] =
+    useState<SubscriptionPlanId>("launch_free_6m");
 
   const [submitting, setSubmitting] = useState(false);
+  const [submittedRef, setSubmittedRef] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-
-    const cleanVat = vatNumber.replace(/\D/g, "");
-    if (cleanVat.length !== 9) {
-      setErrorMsg("Το ΑΦΜ πρέπει να αποτελείται από ακριβώς 9 ψηφία.");
-      return;
-    }
-
     setSubmitting(true);
-    const cleanEmail = email.trim().toLowerCase();
+
     const plan = SUBSCRIPTION_PLANS[selectedPlan];
-    const paymentReference = `HS-${new Date().getFullYear()}-${Math.floor(
+    const cleanEmail = email.trim().toLowerCase();
+    const paymentReference = `BO-${new Date().getFullYear()}-${Math.floor(
       1000 + Math.random() * 9000
     )}`;
 
     try {
-      // 1. Αποθήκευση αίτησης στο Firestore
       await addDoc(collection(db, "partner_applications"), {
         companyName: companyName.trim(),
-        vatNumber: cleanVat,
+        vatNumber: vatNumber.trim(),
         taxOffice: taxOffice.trim(),
         contactName: contactName.trim(),
         phone: phone.trim(),
@@ -76,11 +68,10 @@ export default function PartnerApplyPage() {
         durationMonths: plan.durationMonths,
         price: plan.price,
         paymentReference,
-        status: "pending", // pending -> pre_approved -> active | rejected
+        status: "pending",
         createdAt: serverTimestamp(),
       });
 
-      // 2. Αποστολή επιβεβαιωτικού email στον αιτούντα
       await fetch("/api/send-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -92,50 +83,55 @@ export default function PartnerApplyPage() {
           venueName: venueName.trim(),
           venueArea: venueArea.trim(),
           phone: phone.trim(),
-          vatNumber: cleanVat,
+          vatNumber: vatNumber.trim(),
           planLabel: plan.label,
           price: plan.price,
           paymentReference,
         }),
       });
 
-      setSubmitted(true);
+      setSubmittedRef(paymentReference);
     } catch (err) {
-      console.error("Application submit error:", err);
-      setErrorMsg("Προέκυψε σφάλμα κατά την υποβολή. Παρακαλώ δοκιμάστε ξανά.");
+      console.error("Σφάλμα υποβολής αίτησης:", err);
+      setErrorMsg("Παρουσιάστηκε σφάλμα κατά την υποβολή. Δοκιμάστε ξανά.");
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (submitted) {
+  if (submittedRef) {
     return (
-      <div className="min-h-screen bg-surface text-text-main flex items-center justify-center p-6">
+      <div className="min-h-screen bg-surface text-text-main flex flex-col items-center justify-center p-6">
         <div className="max-w-md w-full bg-card border border-border-theme rounded-3xl p-8 text-center space-y-4 shadow-lg">
-          <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-3xl mx-auto">
+          <div className="flex justify-center">
+            <BoostOutLogo showTagline={false} />
+          </div>
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl font-bold">
             ✓
           </div>
-          <h1 className="text-xl font-black text-text-main">
-            Η αίτησή σας υποβλήθηκε!
-          </h1>
+          <h1 className="text-xl font-black">Η αίτησή σας υποβλήθηκε!</h1>
           <p className="text-xs text-text-muted leading-relaxed">
-            Σας έχουμε αποστείλει επιβεβαιωτικό email στο{" "}
-            <strong className="text-text-main">{email}</strong>. Το αρμόδιο τμήμα
-            θα εξετάσει την αίτηση για το <strong>{venueName}</strong> και θα σας
-            ενημερώσει σύντομα με τους όρους συμμετοχής και τα βήματα ενεργοποίησης.
+            Λάβαμε τα στοιχεία για το κατάστημα{" "}
+            <strong className="text-text-main">{venueName}</strong>. Σας έχουμε
+            στείλει επιβεβαίωση στο <strong>{email}</strong>. Η ομάδα του Boost
+            Out θα εξετάσει την αίτησή σας εντός 24 ωρών.
           </p>
-          <div className="pt-2 flex flex-col gap-2">
+          <div className="p-3 bg-subtle rounded-xl border border-border-theme text-xs">
+            Κωδικός Αίτησης:{" "}
+            <strong className="font-mono text-brand-text">{submittedRef}</strong>
+          </div>
+          <div className="flex gap-2 pt-2">
             <Link
               href="/"
-              className="w-full py-2.5 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-xs transition"
+              className="flex-1 py-2.5 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-xs transition"
             >
-              Επιστροφή στην Αρχική
+              Αρχική Σελίδα
             </Link>
             <Link
-              href="/login"
-              className="w-full py-2 text-xs font-semibold text-text-muted hover:text-text-main transition"
+              href="/explore"
+              className="flex-1 py-2.5 bg-subtle hover:bg-border-theme text-text-main font-bold rounded-xl text-xs transition"
             >
-              Είστε ήδη συνεργάτης; Σύνδεση →
+              Δες Προσφορές
             </Link>
           </div>
         </div>
@@ -146,91 +142,92 @@ export default function PartnerApplyPage() {
   return (
     <div className="min-h-screen bg-surface text-text-main p-6">
       <div className="max-w-3xl mx-auto space-y-6">
-        <header className="flex items-center justify-between pb-4 border-b border-border-theme">
-          <div>
-            <Link href="/" className="text-xl font-black text-brand tracking-tight">
-              HappySeats Partners
-            </Link>
-            <p className="text-xs text-text-muted mt-0.5">
-              Αίτηση Συνεργασίας Καταστήματος Εστίασης
-            </p>
-          </div>
-          <Link
-            href="/login"
-            className="text-xs font-bold px-3.5 py-2 bg-card border border-border-theme rounded-xl hover:bg-subtle transition"
-          >
-            ← Σύνδεση Συνεργατών
+        {/* Header */}
+        <header className="flex items-center justify-between pb-5 border-b border-border-theme">
+          <Link href="/">
+            <BoostOutLogo />
           </Link>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/login?role=merchant"
+              className="px-3.5 py-2 bg-card border border-border-theme rounded-xl text-xs font-semibold hover:bg-subtle transition"
+            >
+              Είμαι ήδη Συνεργάτης
+            </Link>
+            <Link
+              href="/"
+              className="px-3.5 py-2 bg-subtle rounded-xl text-xs font-semibold hover:bg-border-theme transition"
+            >
+              ← Αρχική
+            </Link>
+          </div>
         </header>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {errorMsg && (
-            <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-2xl text-xs font-semibold">
-              {errorMsg}
-            </div>
-          )}
+        <div className="space-y-1">
+          <span className="text-[10px] font-black uppercase tracking-widest bg-brand text-white px-2.5 py-0.5 rounded-md">
+            Boost Out B2B Partners
+          </span>
+          <h1 className="text-2xl font-black text-text-main">
+            Αίτηση Συνεργασίας Καταστήματος
+          </h1>
+          <p className="text-xs text-text-muted">
+            Ξεκινήστε με <strong>6 μήνες ΔΩΡΕΑΝ</strong> ανά κατάστημα. Μετά τη
+            δοκιμαστική περίοδο, επιλέγετε αν θα συνεχίσετε με €9,99/μήνα σε
+            12-μηνο συμβόλαιο.
+          </p>
+        </div>
 
-          {/* 1. Επιλογή Πακέτου Συνδρομής */}
-          <section className="bg-card border border-border-theme rounded-3xl p-6 space-y-4 shadow-sm">
-            <div>
-              <h2 className="text-sm font-black text-text-main">
-                1. Επιλογή Πακέτου Συνδρομής (ανά κατάστημα)
-              </h2>
-              <p className="text-xs text-text-muted mt-0.5">
-                Η πληρωμή πραγματοποιείται μόνο μετά την προέγκριση της αίτησης.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {PLAN_LIST.map((plan) => {
-                const isSelected = selectedPlan === plan.id;
+        <form
+          onSubmit={handleSubmit}
+          className="bg-card border border-border-theme rounded-3xl p-6 sm:p-8 shadow-sm space-y-6"
+        >
+          {/* 1. Επιλογή Πακέτου */}
+          <div className="space-y-2.5">
+            <label className="block text-xs font-black uppercase tracking-wider text-text-muted">
+              1. Επιλογή Πακέτου (ανά κατάστημα) *
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {PLAN_LIST.map((p) => {
+                const isSelected = selectedPlan === p.id;
                 return (
                   <button
-                    key={plan.id}
+                    key={p.id}
                     type="button"
-                    onClick={() => setSelectedPlan(plan.id)}
-                    className={`p-4 rounded-2xl border-2 text-left transition cursor-pointer relative ${
+                    onClick={() => setSelectedPlan(p.id)}
+                    className={`p-4 rounded-2xl border-2 text-left transition cursor-pointer space-y-1 ${
                       isSelected
-                        ? "border-brand bg-brand/5 shadow-sm"
-                        : "border-border-theme bg-subtle/50 hover:border-text-muted"
+                        ? "border-brand bg-brand/10"
+                        : "border-border-theme bg-subtle hover:border-text-muted"
                     }`}
                   >
-                    {plan.badge && (
-                      <span className="inline-block text-[10px] font-black px-2 py-0.5 rounded-full bg-brand text-white mb-2">
-                        {plan.badge}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-black text-text-main">
+                        {p.label}
                       </span>
-                    )}
-                    <div className="text-sm font-black text-text-main">
-                      {plan.label}
+                      {p.badge && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand text-white shrink-0">
+                          {p.badge}
+                        </span>
+                      )}
                     </div>
-                    <div className="text-2xl font-black text-brand mt-1">
-                      {plan.price}€
-                      <span className="text-[11px] font-medium text-text-muted">
-                        {" "}
-                        + ΦΠΑ
-                      </span>
+                    <div className="text-lg font-black text-brand">
+                      {p.price === 0 ? "ΔΩΡΕΑΝ (0€)" : `€${p.monthlyEquivalent}/μήνα`}
                     </div>
-                    <div className="text-[11px] text-text-muted mt-1">
-                      ({plan.monthlyEquivalent.toFixed(1)}€ / μήνα)
-                    </div>
-                    <p className="text-[11px] text-text-muted mt-2 leading-snug">
-                      {plan.description}
-                    </p>
+                    <p className="text-[11px] text-text-muted">{p.description}</p>
                   </button>
                 );
               })}
             </div>
-          </section>
+          </div>
 
-          {/* 2. Στοιχεία Επιχείρησης & Επικοινωνίας */}
-          <section className="bg-card border border-border-theme rounded-3xl p-6 space-y-4 shadow-sm">
-            <h2 className="text-sm font-black text-text-main">
-              2. Στοιχεία Επιχείρησης & Επικοινωνίας
+          {/* 2. Στοιχεία Επιχείρησης */}
+          <div className="space-y-3 pt-4 border-t border-border-theme">
+            <h2 className="text-xs font-black uppercase tracking-wider text-text-muted">
+              2. Στοιχεία Επιχείρησης &amp; Υπευθύνου
             </h2>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="block text-xs font-semibold text-text-muted mb-1">
+                <label className="block font-semibold text-text-muted mb-1">
                   Επωνυμία Επιχείρησης *
                 </label>
                 <input
@@ -238,56 +235,51 @@ export default function PartnerApplyPage() {
                   type="text"
                   value={companyName}
                   onChange={(e) => setCompanyName(e.target.value)}
-                  placeholder="π.χ. ΓΕΥΣΕΙΣ ΑΘΗΝΩΝ Ι.Κ.Ε."
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                  placeholder="π.χ. Γεύσεις Αθήνας Ι.Κ.Ε."
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
-
               <div>
-                <label className="block text-xs font-semibold text-text-muted mb-1">
-                  ΑΦΜ (9 ψηφία) *
+                <label className="block font-semibold text-text-muted mb-1">
+                  ΑΦΜ *
                 </label>
                 <input
                   required
                   type="text"
-                  maxLength={9}
                   value={vatNumber}
                   onChange={(e) => setVatNumber(e.target.value)}
-                  placeholder="π.χ. 801234567"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                  placeholder="9-ψήφιο ΑΦΜ"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
-
               <div>
-                <label className="block text-xs font-semibold text-text-muted mb-1">
-                  Δ.Ο.Υ. *
+                <label className="block font-semibold text-text-muted mb-1">
+                  ΔΟΥ *
                 </label>
                 <input
                   required
                   type="text"
                   value={taxOffice}
                   onChange={(e) => setTaxOffice(e.target.value)}
-                  placeholder="π.χ. ΚΕΦΟΔΕ Αττικής"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                  placeholder="π.χ. ΔΟΥ Α' Αθηνών"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
-
               <div>
-                <label className="block text-xs font-semibold text-text-muted mb-1">
-                  Υπεύθυνος Επικοινωνίας *
+                <label className="block font-semibold text-text-muted mb-1">
+                  Ονοματεπώνυμο Υπευθύνου *
                 </label>
                 <input
                   required
                   type="text"
                   value={contactName}
                   onChange={(e) => setContactName(e.target.value)}
-                  placeholder="Ονοματεπώνυμο"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                  placeholder="π.χ. Νίκος Παπαδόπουλος"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
-
               <div>
-                <label className="block text-xs font-semibold text-text-muted mb-1">
+                <label className="block font-semibold text-text-muted mb-1">
                   Τηλέφωνο Επικοινωνίας *
                 </label>
                 <input
@@ -295,14 +287,13 @@ export default function PartnerApplyPage() {
                   type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="π.χ. 69XXXXXXXX"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                  placeholder="69XXXXXXXX"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
-
               <div>
-                <label className="block text-xs font-semibold text-text-muted mb-1">
-                  Email Λογαριασμού & Ενημερώσεων *
+                <label className="block font-semibold text-text-muted mb-1">
+                  Εταιρικό Email (για σύνδεση) *
                 </label>
                 <input
                   required
@@ -310,52 +301,49 @@ export default function PartnerApplyPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="info@restaurant.gr"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
             </div>
-          </section>
+          </div>
 
           {/* 3. Στοιχεία Καταστήματος */}
-          <section className="bg-card border border-border-theme rounded-3xl p-6 space-y-4 shadow-sm">
-            <h2 className="text-sm font-black text-text-main">
+          <div className="space-y-3 pt-4 border-t border-border-theme">
+            <h2 className="text-xs font-black uppercase tracking-wider text-text-muted">
               3. Στοιχεία Καταστήματος
             </h2>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="block text-xs font-semibold text-text-muted mb-1">
-                  Όνομα Καταστήματος (Διακριτικός Τίτλος) *
+                <label className="block font-semibold text-text-muted mb-1">
+                  Όνομα Καταστήματος *
                 </label>
                 <input
                   required
                   type="text"
                   value={venueName}
                   onChange={(e) => setVenueName(e.target.value)}
-                  placeholder="π.χ. Το Κουτούκι του Παγκρατίου"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                  placeholder="π.χ. Bistro Κολωνάκι"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
-
               <div>
-                <label className="block text-xs font-semibold text-text-muted mb-1">
+                <label className="block font-semibold text-text-muted mb-1">
                   Κατηγορία *
                 </label>
                 <select
                   value={venueCategory}
                   onChange={(e) => setVenueCategory(e.target.value)}
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
                 >
-                  {CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
                     </option>
                   ))}
                 </select>
               </div>
-
               <div>
-                <label className="block text-xs font-semibold text-text-muted mb-1">
+                <label className="block font-semibold text-text-muted mb-1">
                   Περιοχή *
                 </label>
                 <input
@@ -364,12 +352,11 @@ export default function PartnerApplyPage() {
                   value={venueArea}
                   onChange={(e) => setVenueArea(e.target.value)}
                   placeholder="π.χ. Παγκράτι"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
-
               <div>
-                <label className="block text-xs font-semibold text-text-muted mb-1">
+                <label className="block font-semibold text-text-muted mb-1">
                   Διεύθυνση *
                 </label>
                 <input
@@ -377,30 +364,36 @@ export default function PartnerApplyPage() {
                   type="text"
                   value={venueAddress}
                   onChange={(e) => setVenueAddress(e.target.value)}
-                  placeholder="π.χ. Υμηττού 120"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                  placeholder="Οδός & αριθμός"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
                 />
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-text-muted mb-1">
-                Σχόλια / Επιπλέον Πληροφορίες (προαιρετικό)
+            <div className="text-xs">
+              <label className="block font-semibold text-text-muted mb-1">
+                Σχόλια / Ωράριο (Προαιρετικό)
               </label>
               <textarea
-                rows={3}
+                rows={2}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="π.χ. Ώρες αιχμής, αριθμός τραπεζιών, αν διαθέτετε 2ο κατάστημα..."
-                className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                placeholder="Πείτε μας αν έχετε περισσότερα από ένα καταστήματα ή ειδικές ώρες..."
+                className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
               />
             </div>
-          </section>
+          </div>
+
+          {errorMsg && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold">
+              ⚠️ {errorMsg}
+            </div>
+          )}
 
           <button
             type="submit"
             disabled={submitting}
-            className="w-full py-3.5 bg-brand hover:bg-brand-hover text-white font-black rounded-2xl text-sm transition cursor-pointer disabled:opacity-50 shadow-md"
+            className="w-full py-3.5 bg-brand hover:bg-brand-hover text-white font-black text-sm rounded-2xl shadow-sm transition cursor-pointer disabled:opacity-50"
           >
             {submitting
               ? "Υποβολή Αίτησης..."
