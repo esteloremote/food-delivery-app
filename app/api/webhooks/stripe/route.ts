@@ -3,10 +3,14 @@ import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
 import { stripe } from "@/lib/stripe";
 import Stripe from "stripe";
+import { Resend } from "resend";
 
 export async function POST(req: Request) {
   const body = await req.text();
   const signature = req.headers.get("stripe-signature");
+  const resend = process.env.RESEND_API_KEY
+  ? new Resend(process.env.RESEND_API_KEY)
+  : null;
 
   if (!signature || !process.env.STRIPE_WEBHOOK_SECRET) {
     return NextResponse.json(
@@ -69,6 +73,42 @@ export async function POST(req: Request) {
               },
               { merge: true }
             );
+            
+            // Αποστολή email επιβεβαίωσης πληρωμής με Resend
+            const customerEmail =
+            session.customer_details?.email || session.customer_email;
+
+          if (resend && customerEmail) {
+            try {
+              await resend.emails.send({
+                from: "Boost Out <onboarding@resend.dev>", // Άλλαξέ το στο verified domain σου (π.χ. noreply@boostout.gr)
+                to: customerEmail,
+                subject: "⭐ Ενεργοποιήθηκε το Boost Out Unlimited (€3/μήνα)",
+                html: `
+                  <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; color: #111;">
+                    <h2 style="color: #ea580c; margin-bottom: 8px;">Καλώς ήρθες στο Boost Out Unlimited! 🎉</h2>
+                    <p style="font-size: 14px; line-height: 1.6;">
+                      Λάβαμε επιτυχώς την πληρωμή σου ύψους <strong>€3,00</strong> για τη μηνιαία συνδρομή <strong>Boost Out Unlimited</strong>.
+                    </p>
+                    <div style="background: #fff7ed; border: 1px solid #fed7aa; border-radius: 12px; padding: 16px; margin: 16px 0;">
+                      <p style="margin: 0; font-size: 13px;"><strong>Πλάνο:</strong> Unlimited (Απεριόριστα εισιτήρια & QR codes)</p>
+                      <p style="margin: 6px 0 0; font-size: 13px;"><strong>Ποσό:</strong> €3,00 / μήνα</p>
+                      <p style="margin: 6px 0 0; font-size: 13px;"><strong>Ημερομηνία:</strong> ${new Date().toLocaleDateString("el-GR")}</p>
+                    </div>
+                    <p style="font-size: 13px; color: #555;">
+                      Μπορείς να δεις το ενεργό σου πλάνο οποιαδήποτε στιγμή από τις <strong>Ρυθμίσεις Λογαριασμού</strong> στην εφαρμογή.
+                    </p>
+                    <p style="font-size: 12px; color: #888; margin-top: 24px;">
+                      Ευχαριστούμε που χρησιμοποιείς το Boost Out!
+                    </p>
+                  </div>
+                `,
+              });
+            } catch (emailErr) {
+              // Δεν κόβουμε το webhook αν αποτύχει μόνο το email
+              console.error("⚠️ Resend email error:", emailErr);
+            }
+          }
         }
 
         break;
@@ -134,6 +174,7 @@ export async function POST(req: Request) {
             },
             { merge: true }
           );
+
         }
         break;
       }
