@@ -73,16 +73,17 @@ export async function POST(req: Request) {
               },
               { merge: true }
             );
-            
+
             // Αποστολή email επιβεβαίωσης πληρωμής με Resend
             const customerEmail =
-            session.customer_details?.email || session.customer_email;
+         session.customer_details?.email || session.customer_email;
+       const targetEmail = process.env.DEV_EMAIL_OVERRIDE || customerEmail;
 
-          if (resend && customerEmail) {
+          if (resend && targetEmail) {
             try {
-              await resend.emails.send({
-                from: "Boost Out <onboarding@resend.dev>", // Άλλαξέ το στο verified domain σου (π.χ. noreply@boostout.gr)
-                to: customerEmail,
+              const { error: emailErr } = await resend.emails.send({
+                from: process.env.EMAIL_FROM || "Boost Out <onboarding@resend.dev>",
+                to: targetEmail,
                 subject: "⭐ Ενεργοποιήθηκε το Boost Out Unlimited (€3/μήνα)",
                 html: `
                   <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; color: #111;">
@@ -104,8 +105,10 @@ export async function POST(req: Request) {
                   </div>
                 `,
               });
+              if (emailErr) {
+                console.error("⚠️ Resend email error:", emailErr);
+              }
             } catch (emailErr) {
-              // Δεν κόβουμε το webhook αν αποτύχει μόνο το email
               console.error("⚠️ Resend email error:", emailErr);
             }
           }
