@@ -22,6 +22,22 @@ import { auth, db } from "@/lib/firebase";
 import { VIBE_OPTIONS } from "@/app/explore/page";
 import type { TableStatus } from "@/components/VenueMap";
 import { PLAN_LIST, SUBSCRIPTION_PLANS, SubscriptionPlanId } from "@/lib/plans";
+import {
+  DAYS_OF_WEEK,
+  getTodayIsoDate,
+  getTodayGreekDayName,
+  isSlotActiveToday,
+  getSlotRemainingTables,
+  timeToMinutes,
+  isTimeOverlapping,
+} from "@/lib/schedule";
+import {
+  FLASH_DEAL_DURATION_MS,
+  BOUNTY_DURATION_MS,
+  isFlashDealLive,
+  isBountyLive,
+  formatCountdownMs,
+} from "@/lib/liveDeals";
 
 interface MerchantProfile {
   companyName?: string;
@@ -58,6 +74,11 @@ interface VenueDoc {
   subscriptionStatus?: "active" | "past_due" | "canceled";
   monthlyPrice?: number;
   validUntil?: string;
+  panicDealExpiresAt?: number | null;
+  panicDealTables?: number;
+  panicDealTotalTables?: number;
+  bountyExpiresAt?: number | null;
+  bountyTables?: number;
   subscription?: VenueSubscription;
 }
 
@@ -70,6 +91,8 @@ interface SlotDeal {
   availableTables: number;
   totalTables: number;
   dayOfWeek?: string;
+  specificDate?: string;
+  dailyBookings?: Record<string, number>;
   isVipOnly?: boolean;
   isBounty?: boolean;
 }
@@ -77,25 +100,28 @@ interface SlotDeal {
 interface BookingRecord {
   id: string;
   ticketCode: string;
+  venueId?: string;
   venueName: string;
+  slotId?: string;
   timeWindow: string;
   discount: string;
   partySize: number;
   date: string;
+  isoDate?: string;
   status: "confirmed" | "used" | "checked_in" | "cancelled";
   orderMode?: "dine-in" | "takeaway";
   customerId?: string;
 }
 
-const DAYS_OF_WEEK = [
-  { key: "Δευτέρα", short: "Δευ" },
-  { key: "Τρίτη", short: "Τρί" },
-  { key: "Τετάρτη", short: "Τετ" },
-  { key: "Πέμπτη", short: "Πέμ" },
-  { key: "Παρασκευή", short: "Παρ" },
-  { key: "Σάββατο", short: "Σάβ" },
-  { key: "Κυριακή", short: "Κυρ" },
-];
+// const DAYS_OF_WEEK = [
+//   { key: "Δευτέρα", short: "Δευ" },
+//   { key: "Τρίτη", short: "Τρί" },
+//   { key: "Τετάρτη", short: "Τετ" },
+//   { key: "Πέμπτη", short: "Πέμ" },
+//   { key: "Παρασκευή", short: "Παρ" },
+//   { key: "Σάββατο", short: "Σάβ" },
+//   { key: "Κυριακή", short: "Κυρ" },
+// ];
 
 const TIME_OPTIONS = [
   "12:00", "12:30", "13:00", "13:30", "14:00", "14:30",
@@ -117,24 +143,24 @@ const CATEGORIES = [
   "Άλλο",
 ];
 
-function timeToMinutes(timeStr: string): number {
-  const parts = timeStr.trim().split(":");
-  if (parts.length < 2) return 0;
-  return parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
-}
+// function timeToMinutes(timeStr: string): number {
+//   const parts = timeStr.trim().split(":");
+//   if (parts.length < 2) return 0;
+//   return parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
+// }
 
-function isTimeOverlapping(windowA: string, windowB: string): boolean {
-  const [startAStr, endAStr] = windowA.split("-");
-  const [startBStr, endBStr] = windowB.split("-");
-  if (!startAStr || !endAStr || !startBStr || !endBStr) return false;
+// function isTimeOverlapping(windowA: string, windowB: string): boolean {
+//   const [startAStr, endAStr] = windowA.split("-");
+//   const [startBStr, endBStr] = windowB.split("-");
+//   if (!startAStr || !endAStr || !startBStr || !endBStr) return false;
 
-  const startA = timeToMinutes(startAStr);
-  const endA = timeToMinutes(endAStr);
-  const startB = timeToMinutes(startBStr);
-  const endB = timeToMinutes(endBStr);
+//   const startA = timeToMinutes(startAStr);
+//   const endA = timeToMinutes(endAStr);
+//   const startB = timeToMinutes(startBStr);
+//   const endB = timeToMinutes(endBStr);
 
-  return Math.max(startA, startB) < Math.min(endA, endB);
-}
+//   return Math.max(startA, startB) < Math.min(endA, endB);
+// }
 
 export default function MerchantDashboard() {
   const router = useRouter();
@@ -173,6 +199,12 @@ export default function MerchantDashboard() {
   const [addVenueCategory, setAddVenueCategory] = useState(CATEGORIES[0]);
   const [addVenuePlan, setAddVenuePlan] = useState<SubscriptionPlanId>("launch_free_6m");
   const [submittingVenue, setSubmittingVenue] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+      const interval = setInterval(() => setNowMs(Date.now()), 1000);
+      return () => clearInterval(interval);
+    }, []);
 
   // 1. Αυστηρός έλεγχος: Είναι συνδεδεμένος ΚΑΙ είναι καταχωρημένος ως Merchant;
   useEffect(() => {
@@ -254,11 +286,21 @@ export default function MerchantDashboard() {
               data.takeawayReady !== undefined ? Boolean(data.takeawayReady) : true,
             panicDealActive: Boolean(data.panicDealActive),
             panicDealText: data.panicDealText || "-30% Last-Minute Table (30')",
+            panicDealExpiresAt:
+              typeof data.panicDealExpiresAt === "number" ? data.panicDealExpiresAt : null,
+            panicDealTables:
+              typeof data.panicDealTables === "number" ? data.panicDealTables : 3,
+            panicDealTotalTables:
+              typeof data.panicDealTotalTables === "number" ? data.panicDealTotalTables : 3,
             vibeTags: Array.isArray(data.vibeTags) ? data.vibeTags : [],
             rainAutoDeal: Boolean(data.rainAutoDeal),
             missYouCampaign: Boolean(data.missYouCampaign),
             bountyActive: Boolean(data.bountyActive),
             bountyText: data.bountyText || "-40% + Δωρεάν Ορεκτικό (Bounty 10')",
+            bountyExpiresAt:
+              typeof data.bountyExpiresAt === "number" ? data.bountyExpiresAt : null,
+            bountyTables:
+              typeof data.bountyTables === "number" ? data.bountyTables : 1,
             isPublished: data.isPublished !== undefined ? Boolean(data.isPublished) : true,
             subscriptionStatus: data.subscriptionStatus || "active",
             monthlyPrice: data.monthlyPrice || 49,
@@ -288,79 +330,123 @@ export default function MerchantDashboard() {
     return () => unsub();
   }, [currentUser]);
 
-  // 3. Real-time Slots για το επιλεγμένο κατάστημα
+  // 3. Real-time Slots για το επιλεγμένο κατάστημα (venueId + fallback venueName)
   useEffect(() => {
     if (!selectedVenue) return;
 
-    const q = query(
-      collection(db, "slots"),
-      where("venueName", "==", selectedVenue.name)
+    const byIdMap = new Map<string, SlotDeal>();
+    const byNameMap = new Map<string, SlotDeal>();
+
+    const syncMerged = () => {
+      const merged = new Map<string, SlotDeal>([...byNameMap, ...byIdMap]);
+      setSlots(Array.from(merged.values()));
+    };
+
+    const unsubById = onSnapshot(
+      query(collection(db, "slots"), where("venueId", "==", selectedVenue.id)),
+      (snap) => {
+        byIdMap.clear();
+        snap.forEach((d) => {
+          byIdMap.set(d.id, { id: d.id, ...(d.data() as Omit<SlotDeal, "id">) });
+        });
+        syncMerged();
+      }
     );
 
-    const unsub = onSnapshot(q, (snap) => {
-      const list: SlotDeal[] = [];
-      snap.forEach((d) => {
-        list.push({ id: d.id, ...(d.data() as Omit<SlotDeal, "id">) });
-      });
-      setSlots(list);
-    });
+    const unsubByName = onSnapshot(
+      query(collection(db, "slots"), where("venueName", "==", selectedVenue.name)),
+      (snap) => {
+        byNameMap.clear();
+        snap.forEach((d) => {
+          byNameMap.set(d.id, { id: d.id, ...(d.data() as Omit<SlotDeal, "id">) });
+        });
+        syncMerged();
+      }
+    );
 
-    return () => unsub();
+    return () => {
+      unsubById();
+      unsubByName();
+    };
   }, [selectedVenue]);
 
-  // 4. Real-time Bookings & Ήχος Καμπανάκι
+  // 4. Real-time Bookings & Ήχος Καμπανάκι (venueId + fallback venueName)
   useEffect(() => {
     if (!selectedVenue) return;
     previousBookingsCount.current = null;
 
-    const q = query(
-      collection(db, "bookings"),
-      where("venueName", "==", selectedVenue.name)
-    );
+    const byIdMap = new Map<string, BookingRecord>();
+    const byNameMap = new Map<string, BookingRecord>();
+    const seenIds = new Set<string>();
+    let initialized = false;
 
-    const unsub = onSnapshot(q, (snap) => {
-      const list: BookingRecord[] = [];
-      snap.forEach((d) => {
-        list.push({ id: d.id, ...(d.data() as Omit<BookingRecord, "id">) });
-      });
+    const syncMerged = () => {
+      const merged = new Map<string, BookingRecord>([...byNameMap, ...byIdMap]);
+      const list = Array.from(merged.values());
 
-      if (
-        previousBookingsCount.current !== null &&
-        list.length > previousBookingsCount.current
-      ) {
-        const latest = list[list.length - 1];
-        setNewBookingAlert(
-          `Νέα κράτηση: ${latest.ticketCode} (${latest.partySize} άτομα, ${latest.timeWindow})!`
-        );
-
-        try {
-          const AudioCtx =
-            window.AudioContext ||
-            (window as unknown as { webkitAudioContext: typeof AudioContext })
-              .webkitAudioContext;
-          if (AudioCtx) {
-            const ctx = new AudioCtx();
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.frequency.setValueAtTime(587.33, ctx.currentTime);
-            osc.frequency.setValueAtTime(880, ctx.currentTime + 0.15);
-            gain.gain.setValueAtTime(0.2, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.4);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.4);
+      if (initialized) {
+        const newlyAdded = list.filter((b) => !seenIds.has(b.id));
+        if (newlyAdded.length > 0) {
+          const latest = newlyAdded[0];
+          setNewBookingAlert(
+            `Νέα κράτηση: ${latest.ticketCode} (${latest.partySize} άτομα, ${latest.timeWindow})!`
+          );
+          try {
+            const AudioCtx =
+              window.AudioContext ||
+              (window as unknown as { webkitAudioContext: typeof AudioContext })
+                .webkitAudioContext;
+            if (AudioCtx) {
+              const ctx = new AudioCtx();
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+              osc.frequency.setValueAtTime(880, ctx.currentTime + 0.15);
+              gain.gain.setValueAtTime(0.2, ctx.currentTime);
+              gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.4);
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.start();
+              osc.stop(ctx.currentTime + 0.4);
+            }
+          } catch {
+            // ignore
           }
-        } catch {
-          // ignore
         }
       }
 
+      list.forEach((b) => seenIds.add(b.id));
+      initialized = true;
       previousBookingsCount.current = list.length;
       setBookings(list);
-    });
+    };
 
-    return () => unsub();
+    const unsubById = onSnapshot(
+      query(collection(db, "bookings"), where("venueId", "==", selectedVenue.id)),
+      (snap) => {
+        byIdMap.clear();
+        snap.forEach((d) => {
+          byIdMap.set(d.id, { id: d.id, ...(d.data() as Omit<BookingRecord, "id">) });
+        });
+        syncMerged();
+      }
+    );
+
+    const unsubByName = onSnapshot(
+      query(collection(db, "bookings"), where("venueName", "==", selectedVenue.name)),
+      (snap) => {
+        byNameMap.clear();
+        snap.forEach((d) => {
+          byNameMap.set(d.id, { id: d.id, ...(d.data() as Omit<BookingRecord, "id">) });
+        });
+        syncMerged();
+      }
+    );
+
+    return () => {
+      unsubById();
+      unsubByName();
+    };
   }, [selectedVenue]);
 
   // Στοιχεία συνδρομής για το ΕΠΙΛΕΓΜΕΝΟ κατάστημα
@@ -379,19 +465,52 @@ export default function MerchantDashboard() {
     return { status, planLabel, price, validUntil, isActive };
   }, [selectedVenue]);
 
-  // Smart Analytics
+  const todayIso = getTodayIsoDate();
+  const todayGreekDay = getTodayGreekDayName();
+  const todayElDate = new Date().toLocaleDateString("el-GR");
+
+  // Slots που ανήκουν στην επιλεγμένη ημέρα του ημερολογίου
+  const filteredSlotsForDay = useMemo(() => {
+    const list =
+      selectedDay === "Σήμερα"
+        ? slots.filter((s) => isSlotActiveToday(s, todayIso, todayGreekDay))
+        : slots.filter((s) => s.dayOfWeek === selectedDay);
+
+    return [...list].sort(
+      (a, b) =>
+        timeToMinutes(a.timeWindow.split("-")[0] || "00:00") -
+        timeToMinutes(b.timeWindow.split("-")[0] || "00:00")
+    );
+  }, [slots, selectedDay, todayIso, todayGreekDay]);
+
+  // Πλήθος slots ανά ημέρα για τα badges στο ημερολόγιο
+  const slotCountsByDay = useMemo(() => {
+    const counts: Record<string, number> = {
+      Σήμερα: slots.filter((s) => isSlotActiveToday(s, todayIso, todayGreekDay)).length,
+    };
+    DAYS_OF_WEEK.forEach((d) => {
+      counts[d.key] = slots.filter((s) => s.dayOfWeek === d.key).length;
+    });
+    return counts;
+  }, [slots, todayIso, todayGreekDay]);
+
+  // Smart Analytics (Μόνο οι ΣΗΜΕΡΙΝΕΣ κρατήσεις + σύνολο ιστορικού)
   const stats = useMemo(() => {
-    const totalBookings = bookings.length;
-    const totalGuests = bookings.reduce((acc, b) => acc + (b.partySize || 0), 0);
-    const checkedInCount = bookings.filter(
+    const todayBookings = bookings.filter(
+      (b) => b.isoDate === todayIso || b.date === todayElDate
+    );
+
+    const totalBookings = todayBookings.length;
+    const totalGuests = todayBookings.reduce((acc, b) => acc + (b.partySize || 0), 0);
+    const checkedInCount = todayBookings.filter(
       (b) => b.status === "used" || b.status === "checked_in"
     ).length;
     const checkInRate =
       totalBookings > 0 ? Math.round((checkedInCount / totalBookings) * 100) : 0;
-    const noShows = bookings.filter((b) => b.status === "cancelled").length;
+    const noShows = todayBookings.filter((b) => b.status === "cancelled").length;
 
     const hoursCount: Record<string, number> = {};
-    bookings.forEach((b) => {
+    todayBookings.forEach((b) => {
       hoursCount[b.timeWindow] = (hoursCount[b.timeWindow] || 0) + 1;
     });
     const peakHour =
@@ -405,8 +524,9 @@ export default function MerchantDashboard() {
       checkInRate,
       noShows,
       peakHour,
+      allTimeCount: bookings.length,
     };
-  }, [bookings]);
+  }, [bookings, todayIso, todayElDate]);
 
   // Εκκίνηση Πληρωμής Συνδρομής μέσω Stripe Checkout (για το επιλεγμένο κατάστημα)
   const handleStripeCheckout = async () => {
@@ -535,6 +655,8 @@ export default function MerchantDashboard() {
       await updateShiftLive({
         bountyActive: true,
         bountyText: "-40% + Κερασμένο Ορεκτικό (No-Show Bounty 10')",
+        bountyExpiresAt: Date.now() + BOUNTY_DURATION_MS,
+        bountyTables: 1,
       });
       setNewBookingAlert(
         `🎯 NO-SHOW BOUNTY ΕΝΕΡΓΟ! Το σερί του πελάτη μηδενίστηκε.`
@@ -562,13 +684,15 @@ export default function MerchantDashboard() {
       return;
     }
 
-    if (slots.length >= 6) {
-      setFormError("Έχετε φτάσει το μέγιστο όριο slots (6 ενεργά slots).");
+    if (filteredSlotsForDay.length >= 6) {
+      setFormError(
+        `Έχετε φτάσει το μέγιστο όριο (6 ενεργά slots) για: ${selectedDay}.`
+      );
       return;
     }
 
-    const startMin = timeToMinutes(startHour);
-    const endMin = timeToMinutes(endHour);
+    const startMin = timeToMinutes(startHour, false);
+    const endMin = timeToMinutes(endHour, true);
 
     if (endMin <= startMin) {
       setFormError(
@@ -579,12 +703,12 @@ export default function MerchantDashboard() {
 
     const newWindow = `${startHour} - ${endHour}`;
 
-    const hasOverlap = slots.some((s) =>
+    const hasOverlap = filteredSlotsForDay.some((s) =>
       isTimeOverlapping(s.timeWindow, newWindow)
     );
     if (hasOverlap) {
       setFormError(
-        `Το διάστημα ${newWindow} επικαλύπτει υπάρχουσα χρονοθυρίδα! Δεν επιτρέπονται επικαλυπτόμενες ώρες.`
+        `Το διάστημα ${newWindow} επικαλύπτει υπάρχουσα χρονοθυρίδα για ${selectedDay}!`
       );
       return;
     }
@@ -599,6 +723,8 @@ export default function MerchantDashboard() {
         totalTables: Number(totalTables),
         availableTables: Number(totalTables),
         dayOfWeek: selectedDay,
+        ...(selectedDay === "Σήμερα" ? { specificDate: todayIso } : {}),
+        dailyBookings: {},
         isVipOnly,
         createdAt: serverTimestamp(),
       });
@@ -866,44 +992,77 @@ export default function MerchantDashboard() {
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() =>
-                    updateShiftLive({
-                      panicDealActive: !selectedVenue.panicDealActive,
-                      panicDealText: "-30% Last-Minute Table (30')",
-                    })
-                  }
-                  className={`px-4 py-2.5 rounded-xl font-black text-xs transition flex items-center gap-1.5 cursor-pointer shadow-sm ${
-                    selectedVenue.panicDealActive
-                      ? "bg-red-600 text-white animate-pulse"
-                      : "bg-subtle hover:bg-red-50 text-red-600 border border-red-200"
-                  }`}
-                >
-                  🔥{" "}
-                  {selectedVenue.panicDealActive
-                    ? "FLASH DEAL ΕΝΕΡΓΟ (-30% για 30')"
-                    : "Ενεργοποίηση Flash Deal (30')"}
-                </button>
+                {(() => {
+                  const flashLive = isFlashDealLive(selectedVenue, nowMs);
+                  const flashLeftMs = selectedVenue.panicDealExpiresAt
+                    ? Math.max(0, selectedVenue.panicDealExpiresAt - nowMs)
+                    : 0;
+                  return (
+                    <button
+                      onClick={() =>
+                        flashLive
+                          ? updateShiftLive({
+                              panicDealActive: false,
+                              panicDealExpiresAt: null,
+                              panicDealTables: 0,
+                            })
+                          : updateShiftLive({
+                              panicDealActive: true,
+                              panicDealText: "-30% Last-Minute Table (30')",
+                              panicDealExpiresAt: Date.now() + FLASH_DEAL_DURATION_MS,
+                              panicDealTables: 3,
+                              panicDealTotalTables: 3,
+                            })
+                      }
+                      className={`px-4 py-2.5 rounded-xl font-black text-xs transition flex items-center gap-1.5 cursor-pointer shadow-sm ${
+                        flashLive
+                          ? "bg-red-600 text-white animate-pulse"
+                          : "bg-subtle hover:bg-red-50 text-red-600 border border-red-200"
+                      }`}
+                    >
+                      🔥{" "}
+                      {flashLive
+                        ? `FLASH ΕΝΕΡΓΟ (${formatCountdownMs(flashLeftMs)} • ${selectedVenue.panicDealTables ?? 3}/${selectedVenue.panicDealTotalTables ?? 3} τραπ.)`
+                        : "Ενεργοποίηση Flash Deal (30' • 3 τραπ.)"}
+                    </button>
+                  );
+                })()}
 
                 {/* #7 Κουμπί No-Show Bounty */}
-                <button
-                  onClick={() =>
-                    updateShiftLive({
-                      bountyActive: !selectedVenue.bountyActive,
-                      bountyText: "-40% + Δωρεάν Ορεκτικό (No-Show Bounty 10')",
-                    })
-                  }
-                  className={`px-4 py-2.5 rounded-xl font-black text-xs transition flex items-center gap-1.5 cursor-pointer shadow-sm ${
-                    selectedVenue.bountyActive
-                      ? "bg-amber-400 text-neutral-950 border-2 border-neutral-950 animate-bounce"
-                      : "bg-subtle hover:bg-amber-50 text-amber-700 border border-amber-300"
-                  }`}
-                >
-                  🎯{" "}
-                  {selectedVenue.bountyActive
-                    ? "BOUNTY ΑΚΥΡΩΣΗΣ ΕΝΕΡΓΟ (10')"
-                    : "No-Show Bounty (Αναπλήρωση σε 10')"}
-                </button>
+                {(() => {
+                  const bountyLive = isBountyLive(selectedVenue, nowMs);
+                  const bountyLeftMs = selectedVenue.bountyExpiresAt
+                    ? Math.max(0, selectedVenue.bountyExpiresAt - nowMs)
+                    : 0;
+                  return (
+                    <button
+                      onClick={() =>
+                        bountyLive
+                          ? updateShiftLive({
+                              bountyActive: false,
+                              bountyExpiresAt: null,
+                              bountyTables: 0,
+                            })
+                          : updateShiftLive({
+                              bountyActive: true,
+                              bountyText: "-40% + Δωρεάν Ορεκτικό (No-Show Bounty 10')",
+                              bountyExpiresAt: Date.now() + BOUNTY_DURATION_MS,
+                              bountyTables: 1,
+                            })
+                      }
+                      className={`px-4 py-2.5 rounded-xl font-black text-xs transition flex items-center gap-1.5 cursor-pointer shadow-sm ${
+                        bountyLive
+                          ? "bg-amber-400 text-neutral-950 border-2 border-neutral-950 animate-bounce"
+                          : "bg-subtle hover:bg-amber-50 text-amber-700 border border-amber-300"
+                      }`}
+                    >
+                      🎯{" "}
+                      {bountyLive
+                        ? `BOUNTY ΕΝΕΡΓΟ (${formatCountdownMs(bountyLeftMs)} • ${selectedVenue.bountyTables ?? 1} τραπ.)`
+                        : "No-Show Bounty (10' • 1 τραπ.)"}
+                    </button>
+                  );
+                })()}
 
                 <button
                   onClick={() =>
@@ -1045,43 +1204,70 @@ export default function MerchantDashboard() {
         )}
 
         {/* Εβδομαδιαίο Ημερολόγιο */}
-        <section className="bg-card border border-border-theme p-4 rounded-3xl shadow-sm">
-          <div className="flex items-center justify-between mb-3 px-2">
-            <span className="text-xs font-bold text-text-muted uppercase tracking-wider">
-              📅 Εβδομαδιαίος Προγραμματισμός
-            </span>
+        <section className="bg-card border border-border-theme p-4 rounded-3xl shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2">
+            <div>
+              <span className="text-xs font-bold text-text-muted uppercase tracking-wider">
+                📅 Εβδομαδιαίος Προγραμματισμός
+              </span>
+              <p className="text-[11px] text-text-muted mt-0.5">
+                Το <strong>«Σήμερα»</strong> δείχνει τις έκτακτες σημερινές + τις επαναλαμβανόμενες της <strong>{todayGreekDay}</strong>. Οι ημέρες Δευ–Κυρ επαναλαμβάνονται κάθε εβδομάδα.
+              </p>
+            </div>
             <span className="text-xs text-brand-text font-bold">
-              Επιλεγμένη ημέρα: {selectedDay}
+              Προβολή: {selectedDay} ({filteredSlotsForDay.length}/6)
             </span>
           </div>
 
           <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
             <button
               type="button"
-              onClick={() => setSelectedDay("Σήμερα")}
-              className={`py-2 px-3 rounded-xl font-bold text-xs transition cursor-pointer ${
+              onClick={() => {
+                setSelectedDay("Σήμερα");
+                setFormError(null);
+              }}
+              className={`py-2 px-2 rounded-xl font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1 ${
                 selectedDay === "Σήμερα"
                   ? "bg-brand text-white shadow-sm"
                   : "bg-subtle text-text-muted hover:bg-card border border-border-theme"
               }`}
             >
-              ⚡ Σήμερα
+              <span>⚡ Σήμερα</span>
+              {(slotCountsByDay["Σήμερα"] || 0) > 0 && (
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/15">
+                  {slotCountsByDay["Σήμερα"] || 0}/6 ενεργά σήμερα
+                </span>
+              )}
             </button>
 
-            {DAYS_OF_WEEK.map((d) => (
-              <button
-                key={d.key}
-                type="button"
-                onClick={() => setSelectedDay(d.key)}
-                className={`py-2 px-3 rounded-xl font-bold text-xs transition cursor-pointer ${
-                  selectedDay === d.key
-                    ? "bg-brand text-white shadow-sm"
-                    : "bg-subtle text-text-muted hover:bg-card border border-border-theme"
-                }`}
-              >
-                {d.short}
-              </button>
-            ))}
+            {DAYS_OF_WEEK.map((d) => {
+              const count = slotCountsByDay[d.key] || 0;
+              const isToday = d.key === todayGreekDay;
+              return (
+                <button
+                  key={d.key}
+                  type="button"
+                  onClick={() => {
+                    setSelectedDay(d.key);
+                    setFormError(null);
+                  }}
+                  className={`py-2 px-2 rounded-xl font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1 ${
+                    selectedDay === d.key
+                      ? "bg-brand text-white shadow-sm"
+                      : isToday
+                      ? "bg-brand/10 text-brand-text border border-brand/40"
+                      : "bg-subtle text-text-muted hover:bg-card border border-border-theme"
+                  }`}
+                >
+                  <span>{d.short}</span>
+                  {count > 0 && (
+                    <span className="text-[10px] px-1.5 rounded-full bg-black/15">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </section>
 
@@ -1153,7 +1339,7 @@ export default function MerchantDashboard() {
                   </p>
                 </div>
                 <span className="text-xs bg-subtle px-3 py-1 rounded-full text-text-main font-mono font-bold border border-border-theme">
-                  {slots.length}/6 slots
+                  {filteredSlotsForDay.length}/6 slots
                 </span>
               </div>
 
@@ -1254,7 +1440,7 @@ export default function MerchantDashboard() {
 
                 <button
                   type="submit"
-                  disabled={isCreatingSlot || slots.length >= 6}
+                  disabled={isCreatingSlot || filteredSlotsForDay.length >= 6}
                   className="w-full py-2.5 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-xs transition disabled:opacity-50 cursor-pointer shadow-sm"
                 >
                   {isCreatingSlot
@@ -1263,56 +1449,71 @@ export default function MerchantDashboard() {
                 </button>
               </form>
 
-              {slots.length === 0 ? (
+              {filteredSlotsForDay.length === 0 ? (
                 <div className="text-center py-8 text-xs text-text-muted italic bg-subtle rounded-2xl border border-border-theme">
-                  Δεν υπάρχουν ενεργές χρονοθυρίδες για το {selectedVenue?.name}.
+                  Δεν υπάρχουν χρονοθυρίδες για <strong>{selectedDay}</strong> στο {selectedVenue?.name}.
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {slots.map((s) => (
-                    <div
-                      key={s.id}
-                      className="p-4 bg-card border border-border-theme rounded-2xl flex items-center justify-between hover:border-text-muted transition shadow-sm"
-                    >
-                      <div>
-                        <div className="text-sm font-bold text-text-main flex items-center gap-2">
-                          {s.timeWindow}
-                          <span className="text-xs text-brand-text font-bold">
-                            ({s.discount})
-                          </span>
-                          {s.isVipOnly && (
-                            <span className="text-[10px] bg-brand text-white px-2 py-0.5 rounded-full font-bold ml-1">
-                              ⭐ VIP
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-text-muted mt-1">
-                          Διαθέσιμα:{" "}
-                          <strong className="text-text-main">
-                            {s.availableTables}
-                          </strong>{" "}
-                          / {s.totalTables} τραπέζια
-                        </div>
-                      </div>
+                  {filteredSlotsForDay.map((s) => {
+                    const isRecurring = Boolean(s.dayOfWeek && s.dayOfWeek !== "Σήμερα");
+                    const remaining =
+                      selectedDay === "Σήμερα" || s.dayOfWeek === todayGreekDay
+                        ? getSlotRemainingTables(s, todayIso)
+                        : s.totalTables;
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handlePushAlert(s.timeWindow, s.discount)}
-                          className="px-3 py-1.5 text-[11px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-lg transition cursor-pointer flex items-center gap-1"
-                        >
-                          <span>🔔</span> Push Γειτονιάς
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSlot(s.id)}
-                          className="px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer font-medium"
-                        >
-                          Διαγραφή
-                        </button>
+                    return (
+                      <div
+                        key={s.id}
+                        className="p-4 bg-card border border-border-theme rounded-2xl flex items-center justify-between hover:border-text-muted transition shadow-sm"
+                      >
+                        <div>
+                          <div className="text-sm font-bold text-text-main flex flex-wrap items-center gap-2">
+                            {s.timeWindow}
+                            <span className="text-xs text-brand-text font-bold">
+                              ({s.discount})
+                            </span>
+                            <span
+                              className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                                isRecurring
+                                  ? "bg-sky-50 text-sky-700 border border-sky-200"
+                                  : "bg-amber-50 text-amber-800 border border-amber-200"
+                              }`}
+                            >
+                              {isRecurring ? `🔁 Κάθε ${s.dayOfWeek}` : "⚡ Μόνο Σήμερα"}
+                            </span>
+                            {s.isVipOnly && (
+                              <span className="text-[10px] bg-brand text-white px-2 py-0.5 rounded-full font-bold">
+                                ⭐ VIP
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-text-muted mt-1">
+                            Διαθέσιμα:{" "}
+                            <strong className="text-text-main">{remaining}</strong>{" "}
+                            / {s.totalTables} τραπέζια
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handlePushAlert(s.timeWindow, s.discount)}
+                            className="px-3 py-1.5 text-[11px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-lg transition cursor-pointer flex items-center gap-1"
+                          >
+                            <span>🔔</span> Push Γειτονιάς
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSlot(s.id)}
+                            className="px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer font-medium"
+                          >
+                            Διαγραφή
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>

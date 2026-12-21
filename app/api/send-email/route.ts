@@ -34,7 +34,8 @@ function buildEmailContent(data: EmailPayload): { subject: string; html: string 
   const iban = process.env.COMPANY_IBAN || "GR00 0000 0000 0000 0000 0000 000";
   const beneficiary = process.env.COMPANY_BENEFICIARY || "BOOST OUT Ι.Κ.Ε.";
   const isFreeTrial = !data.price || data.price === 0;
-
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
+  
   if (data.type === "application_received") {
     return {
       subject: `Λάβαμε την αίτηση συνεργασίας σας — ${data.venueName} | Boost Out`,
@@ -110,7 +111,13 @@ function buildEmailContent(data: EmailPayload): { subject: string; html: string 
               : `<p style="margin: 6px 0 0;"><strong>Προσωρινός Κωδικός:</strong> <code>${data.tempPassword}</code></p>`
           }
         </div>
-        <p>Μπορείτε να συνδεθείτε από τη σελίδα <code>/login?role=merchant</code> για να διαχειριστείτε τις χρονοθυρίδες και τις προσφορές σας.</p>
+        
+        <p>Μπορείτε να συνδεθείτε στον λογαριασμό σας για να διαχειριστείτε τις χρονοθυρίδες και τις προσφορές σας:</p>
+        <p style="margin: 16px 0;">
+          <a href="${appUrl}/login?role=merchant" style="display:inline-block;background:#16a34a;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold;">
+            Σύνδεση στο Merchant Panel →
+          </a>
+        </p>
         <p style="color: #6b7280; font-size: 12px; margin-top: 24px;">Καλή αρχή,<br/>Η ομάδα του Boost Out</p>
       </div>
     `,
@@ -160,7 +167,7 @@ export async function POST(req: Request) {
     }
 
     const resend = new Resend(apiKey);
-    const from = process.env.EMAIL_FROM || "Boost Out Partners <onboarding@resend.dev>";
+    const from = process.env.EMAIL_FROM || "Boost Out Partners <noreply@boostout.estelo.eu>";
     const devOverride = process.env.DEV_EMAIL_OVERRIDE;
 
     const { data, error } = await resend.emails.send({

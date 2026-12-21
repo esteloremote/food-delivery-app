@@ -24,7 +24,7 @@ export default function MerchantScanPage() {
   const [authLoading, setAuthLoading] = useState(true);
   const [isAuthorizedMerchant, setIsAuthorizedMerchant] = useState(false);
   const [ownedVenueNames, setOwnedVenueNames] = useState<string[]>([]);
-
+  const [ownedVenueIds, setOwnedVenueIds] = useState<string[]>([]);
   const [ticketInput, setTicketInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [scanResult, setScanResult] = useState<{
@@ -66,16 +66,23 @@ export default function MerchantScanPage() {
         setIsAuthorizedMerchant(true);
 
         // Φόρτωση των ονομάτων καταστημάτων που ανήκουν στον συγκεκριμένο εστιάτορα
-        const qVenues = query(
-          collection(db, "venues"),
-          where("ownerEmail", "==", user.email?.toLowerCase() || "")
+        const vByEmail = await getDocs(
+          query(
+            collection(db, "venues"),
+            where("ownerEmail", "==", user.email?.toLowerCase() || "")
+          )
         );
-        const vSnap = await getDocs(qVenues);
-        const names: string[] = [];
-        vSnap.forEach((d) => {
-          if (d.data().name) names.push(d.data().name);
+        const vByOwnerId = await getDocs(
+          query(collection(db, "venues"), where("ownerId", "==", user.uid))
+        );
+        const ids = new Set<string>();
+        const names = new Set<string>();
+        [...vByEmail.docs, ...vByOwnerId.docs].forEach((d) => {
+          ids.add(d.id);
+          if (d.data().name) names.add(d.data().name);
         });
-        setOwnedVenueNames(names);
+        setOwnedVenueIds(Array.from(ids));
+        setOwnedVenueNames(Array.from(names));
       } catch (err) {
         console.error(err);
         setIsAuthorizedMerchant(false);
@@ -116,13 +123,24 @@ export default function MerchantScanPage() {
       const data = bookingDoc.data();
 
       // Έλεγχος ότι το εισιτήριο ανήκει σε κατάστημα του συνδεδεμένου εστιάτορα
-      if (
-        ownedVenueNames.length > 0 &&
-        !ownedVenueNames.includes(data.venueName)
-      ) {
+      const belongsToMerchant =
+        (data.venueId && ownedVenueIds.includes(data.venueId)) ||
+        ownedVenueNames.includes(data.venueName);
+
+      if ((ownedVenueIds.length > 0 || ownedVenueNames.length > 0) && !belongsToMerchant) {
         setScanResult({
           success: false,
           message: `Αυτό το εισιτήριο ανήκει σε άλλο κατάστημα (${data.venueName})!`,
+        });
+        return;
+      }
+
+      if (data.status === "cancelled") {
+        setScanResult({
+          success: false,
+          message: `Το εισιτήριο ${cleanCode} έχει ακυρωθεί και δεν ισχύει πλέον!`,
+          ticketCode: cleanCode,
+          venueName: data.venueName,
         });
         return;
       }

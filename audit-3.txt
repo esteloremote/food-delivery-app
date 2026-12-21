@@ -1,0 +1,2674 @@
+﻿===== FILE: app/admin/page.tsx =====
+"use client";
+
+import { useState, useEffect } from "react";
+import Link from "next/link";
+import { initializeApp, getApps, deleteApp } from "firebase/app";
+import {
+  getAuth,
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  User,
+  signOut,
+} from "firebase/auth";
+import {
+  collection,
+  onSnapshot,
+  doc,
+  setDoc,
+  updateDoc,
+  serverTimestamp,
+  query,
+  where,
+  getDocs,
+} from "firebase/firestore";
+import { auth, db } from "@/lib/firebase";
+import { SubscriptionPlanId } from "@/lib/plans";
+
+interface AdminVenue {
+  id: string;
+  name: string;
+  slug: string;
+  area: string;
+  ownerEmail?: string;
+  ownerId?: string;
+  isPublished?: boolean;
+  subscriptionStatus?: "active" | "past_due" | "canceled";
+  monthlyPrice?: number;
+  validUntil?: string;
+  subscription?: {
+    plan: SubscriptionPlanId;
+    planLabel: string;
+    status: "active" | "past_due" | "canceled";
+    price: number;
+    validUntil: string;
+  };
+}
+
+interface MerchantAccount {
+  id: string;
+  companyName?: string;
+  email?: string;
+  vatNumber?: string;
+  phone?: string;
+  subscription?: {
+    status: "active" | "past_due" | "canceled";
+    planName: string;
+    validUntil: string;
+    monthlyPrice: number;
+  };
+}
+
+interface PartnerApplication {
+  id: string;
+  companyName: string;
+  vatNumber: string;
+  taxOffice: string;
+  contactName: string;
+  phone: string;
+  email: string;
+  venueName: string;
+  venueArea: string;
+  venueAddress: string;
+  venueCategory: string;
+  notes?: string;
+  planId: SubscriptionPlanId;
+  planLabel: string;
+  durationMonths: number;
+  price: number;
+  paymentReference: string;
+  status: "pending" | "pre_approved" | "active" | "rejected";
+  createdAt?: { toMillis?: () => number };
+}
+
+export const ADMIN_EMAILS = [
+  "skampanar@gmail.com",
+  "olga_dre@yahoo.gr",
+  "tommyanastaso@gmail.com",
+];
+
+function generateSlug(text: string): string {
+  const greekToLatinMap: Record<string, string> = {
+    α: "a", ά: "a", β: "v", γ: "g", δ: "d", ε: "e", έ: "e", ζ: "z", η: "i", ή: "i",
+    θ: "th", ι: "i", ί: "i", κ: "k", λ: "l", μ: "m", ν: "n", ξ: "x", ο: "o", ό: "o",
+    π: "p", ρ: "r", σ: "s", ς: "s", τ: "t", υ: "y", ύ: "y", φ: "f", χ: "ch", ψ: "ps", ω: "o", ώ: "o",
+  };
+
+  return text
+    .toLowerCase()
+    .split("")
+    .map((char) => greekToLatinMap[char] || char)
+    .join("")
+    .replace(/[^a-z0-9\s-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-");
+}
+
+function generateTempPassword(): string {
+  const randomPart = Math.random().toString(36).slice(-6).toUpperCase();
+  return `HS-${randomPart}!`;
+}
+
+export default function AdminDashboardPage() {
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+
+  const [venues, setVenues] = useState<AdminVenue[]>([]);
+  const [merchants, setMerchants] = useState<MerchantAccount[]>([]);
+  const [applications, setApplications] = useState<PartnerApplication[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [processingAppId, setProcessingAppId] = useState<string | null>(null);
+
+  // Κεντρικές ρυθμίσεις συστήματος
+  const [systemSettings, setSystemSettings] = useState({
+    isRaining: false,
+    globalMissYou: false,
+  });
+
+  // Χειροκίνητη δημιουργία συνεργάτη
+  const [newCompanyName, setNewCompanyName] = useState("");
+  const [newMerchantEmail, setNewMerchantEmail] = useState("");
+  const [newMerchantPassword, setNewMerchantPassword] = useState("");
+  const [newVenueName, setNewVenueName] = useState("");
+  const [newVenueArea, setNewVenueArea] = useState("");
+  const [newVenueCategory, setNewVenueCategory] = useState("Ελληνική Ταβέρνα");
+  const [newMonthlyPrice, setNewMonthlyPrice] = useState(49);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+      setAuthLoading(false);
+    });
+    return () => unsubAuth();
+  }, []);
+
+  useEffect(() => {
+    const unsubVenues = onSnapshot(collection(db, "venues"), (snap) => {
+      const vList: AdminVenue[] = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        vList.push({
+          id: d.id,
+          name: data.name || d.id,
+          slug: data.slug || d.id,
+          area: data.area || "Αθήνα",
+          ownerEmail: data.ownerEmail || "",
+          ownerId: data.ownerId || "",
+          isPublished: data.isPublished !== undefined ? Boolean(data.isPublished) : true,
+          subscriptionStatus: data.subscriptionStatus || "active",
+          monthlyPrice: data.monthlyPrice || 49,
+          validUntil: data.validUntil || "",
+          subscription: data.subscription,
+        });
+      });
+      setVenues(vList);
+    });
+
+    const unsubMerchants = onSnapshot(collection(db, "merchants"), (snap) => {
+      const mList: MerchantAccount[] = [];
+      snap.forEach((d) => {
+        mList.push({ id: d.id, ...(d.data() as Omit<MerchantAccount, "id">) });
+      });
+      setMerchants(mList);
+      setLoading(false);
+    });
+
+    const unsubApplications = onSnapshot(
+      collection(db, "partner_applications"),
+      (snap) => {
+        const appList: PartnerApplication[] = [];
+        snap.forEach((d) => {
+          appList.push({
+            id: d.id,
+            ...(d.data() as Omit<PartnerApplication, "id">),
+          });
+        });
+        // Ταξινόμηση: οι πιο πρόσφατες πρώτες
+        appList.sort(
+          (a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)
+        );
+        setApplications(appList);
+      },
+      (err) => {
+        if (err.code !== "permission-denied") console.error(err);
+      }
+    );
+
+    const unsubSettings = onSnapshot(doc(db, "settings", "system"), (docSnap) => {
+      if (docSnap.exists()) {
+        setSystemSettings({
+          isRaining: docSnap.data().isRaining || false,
+          globalMissYou: docSnap.data().globalMissYou || false,
+        });
+      }
+    });
+
+    return () => {
+      unsubVenues();
+      unsubMerchants();
+      unsubApplications();
+      unsubSettings();
+    };
+  }, []);
+
+  const toggleSystemSetting = async (key: string, currentValue: boolean) => {
+    try {
+      await setDoc(doc(db, "settings", "system"), { [key]: !currentValue }, { merge: true });
+      setActionMessage(`Η ρύθμιση ενημερώθηκε σε ${!currentValue ? "ON" : "OFF"}`);
+    } catch (err) {
+      console.error(err);
+      alert("Σφάλμα ενημέρωσης συστήματος.");
+    }
+  };
+
+  // --- ΒΗΜΑ Α: ΠΡΟΕΓΚΡΙΣΗ ΑΙΤΗΣΗΣ & ΑΠΟΣΤΟΛΗ ΟΡΩΝ + ΠΛΗΡΩΜΗΣ ---
+  const handlePreApproveApplication = async (app: PartnerApplication) => {
+    setProcessingAppId(app.id);
+    setActionMessage(null);
+
+    try {
+      await updateDoc(doc(db, "partner_applications", app.id), {
+        status: "pre_approved",
+        preApprovedAt: serverTimestamp(),
+      });
+
+      const res = await fetch("/api/send-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "pre_approved",
+          to: app.email,
+          contactName: app.contactName,
+          companyName: app.companyName,
+          venueName: app.venueName,
+          planLabel: app.planLabel,
+          price: app.price,
+          paymentReference: app.paymentReference,
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error("Αποτυχία αποστολής email προέγκρισης.");
+      }
+
+      setActionMessage(
+        `✓ Η αίτηση για το "${app.venueName}" προεγκρίθηκε! Στάλθηκε email με τους όρους και τον κωδικό πληρωμής ${app.paymentReference}.`
+      );
+    } catch (err) {
+      console.error(err);
+      alert("Σφάλμα κατά την προέγκριση ή την αποστολή email.");
+    } finally {
+      setProcessingAppId(null);
+    }
+  };
+
+  // --- ΒΗΜΑ Β: ΕΠΙΒΕΒΑΙΩΣΗ ΠΛΗΡΩΜΗΣ & ΕΝΕΡΓΟΠΟΙΗΣΗ ---
+  const handleActivateApplication = async (app: PartnerApplication) => {
+    const confirmed = window.confirm(
+      `Επιβεβαιώνεις ότι έχει ολοκληρωθεί η πληρωμή (${app.price}€ + ΦΠΑ, κωδικός ${app.paymentReference}) για το "${app.venueName}";`
+    );
+    if (!confirmed) return;
+
+    setProcessingAppId(app.id);
+    setActionMessage(null);
+
+    const cleanEmail = app.email.trim().toLowerCase();
+    const venueSlug = generateSlug(app.venueName) || `venue-${Date.now()}`;
+    const validUntilDate = new Date();
+    validUntilDate.setMonth(validUntilDate.getMonth() + (app.durationMonths || 1));
+    const validUntilStr = validUntilDate.toLocaleDateString("el-GR");
+
+    let partnerUid = "";
+    let isExistingUser = false;
+    const tempPassword = generateTempPassword();
+
+    try {
+      // 1. Έλεγχος αν υπάρχει ήδη ως merchant
+      const existingMerchant = merchants.find(
+        (m) => m.email?.toLowerCase() === cleanEmail
+      );
+
+      if (existingMerchant) {
+        partnerUid = existingMerchant.id;
+        isExistingUser = true;
+      } else {
+        // 2. Προσπάθεια δημιουργίας νέου Auth χρήστη μέσω Secondary App
+        const config = auth.app.options;
+        const secondaryAppName = `SecondaryAuthApp-${Date.now()}`;
+        const existingApps = getApps();
+        const secondaryApp =
+          existingApps.find((a) => a.name === secondaryAppName) ||
+          initializeApp(config, secondaryAppName);
+        const secondaryAuth = getAuth(secondaryApp);
+
+        try {
+          const cred = await createUserWithEmailAndPassword(
+            secondaryAuth,
+            cleanEmail,
+            tempPassword
+          );
+          partnerUid = cred.user.uid;
+        } catch (authErr: unknown) {
+          const code = (authErr as { code?: string })?.code;
+          if (code === "auth/email-already-in-use") {
+            const qUser = query(
+              collection(db, "users"),
+              where("email", "==", cleanEmail)
+            );
+            const userSnap = await getDocs(qUser);
+            if (userSnap.empty) {
+              alert(
+                "Το email υπάρχει στο Firebase Auth, αλλά δεν βρέθηκε στη συλλογή users."
+              );
+              return;
+            }
+            partnerUid = userSnap.docs[0].id;
+            isExistingUser = true;
+          } else {
+            throw authErr;
+          }
+        } finally {
+          await signOut(secondaryAuth).catch(() => {});
+          await deleteApp(secondaryApp).catch(() => {});
+        }
+      }
+
+      // 3. Δημιουργία / Ενημέρωση προφίλ Merchant (1 merchant -> πολλά καταστήματα)
+      await setDoc(
+        doc(db, "merchants", partnerUid),
+        {
+          companyName: app.companyName,
+          vatNumber: app.vatNumber,
+          taxOffice: app.taxOffice,
+          contactName: app.contactName,
+          phone: app.phone,
+          email: cleanEmail,
+          role: "merchant",
+          updatedAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      // 4. Δημιουργία Καταστήματος με δική του συνδρομή
+      await setDoc(doc(db, "venues", venueSlug), {
+        ownerId: partnerUid,
+        ownerEmail: cleanEmail,
+        name: app.venueName,
+        slug: venueSlug,
+        category: app.venueCategory,
+        area: app.venueArea,
+        address: app.venueAddress || `${app.venueArea}, Αθήνα`,
+        phone: app.phone,
+        hours: "13:00 - 00:30 καθημερινά",
+        description: `Επίσημη καταχώριση για το ${app.venueName}.`,
+        image:
+          "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80",
+        lat: 37.9838,
+        lng: 23.7275,
+        tableStatus: "plenty",
+        takeawayReady: true,
+        panicDealActive: false,
+        vibeTags: ["☀️ Έχει ήλιο έξω", "💻 Χαλαρό για δουλειά"],
+        isPublished: true,
+        subscriptionStatus: "active",
+        monthlyPrice: app.price,
+        validUntil: validUntilStr,
+        subscription: {
+          plan: app.planId,
+          planLabel: app.planLabel,
+          durationMonths: app.durationMonths,
+          status: "active",
+          price: app.price,
+          validUntil: validUntilStr,
+          paymentReference: app.paymentReference,
+        },
+        createdAt: serverTimestamp(),
+      });
+
+      // 5. Ενημέρωση της αίτησης σε active
+      await updateDoc(doc(db, "partner_applications", app.id), {
+        status: "active",
+        activatedAt: serverTimestamp(),
+        partnerUid,
+        venueSlug,
+      });
+
+      // 6. Αποστολή email ενεργοποίησης
+      await fetch("/api/send-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "account_activated",
+          to: cleanEmail,
+          contactName: app.contactName,
+          companyName: app.companyName,
+          venueName: app.venueName,
+          isExistingUser,
+          tempPassword: isExistingUser ? undefined : tempPassword,
+        }),
+      });
+
+      setActionMessage(
+        `✅ Το κατάστημα "${app.venueName}" ενεργοποιήθηκε (λήξη συνδρομής: ${validUntilStr}) και στάλθηκε email πρόσβασης στο ${cleanEmail}!`
+      );
+    } catch (err) {
+      console.error(err);
+      alert("Σφάλμα κατά την ενεργοποίηση του καταστήματος.");
+    } finally {
+      setProcessingAppId(null);
+    }
+  };
+
+  // --- ΑΠΟΡΡΙΨΗ ΑΙΤΗΣΗΣ ---
+  const handleRejectApplication = async (app: PartnerApplication) => {
+    if (!window.confirm(`Απόρριψη της αίτησης για το "${app.venueName}";`)) return;
+    setProcessingAppId(app.id);
+    try {
+      await updateDoc(doc(db, "partner_applications", app.id), {
+        status: "rejected",
+        rejectedAt: serverTimestamp(),
+      });
+      setActionMessage(`Η αίτηση για το "${app.venueName}" απορρίφθηκε.`);
+    } catch (err) {
+      console.error(err);
+      alert("Σφάλμα απόρριψης.");
+    } finally {
+      setProcessingAppId(null);
+    }
+  };
+
+  const toggleVenueSubscription = async (venue: AdminVenue) => {
+    const currentStatus =
+      venue.subscription?.status || venue.subscriptionStatus || "active";
+    const nextStatus = currentStatus === "active" ? "past_due" : "active";
+    const nextPublished = nextStatus === "active";
+
+    const nextDate = new Date();
+    nextDate.setMonth(nextDate.getMonth() + 1);
+    const validUntilStr = nextDate.toLocaleDateString("el-GR");
+
+    try {
+      await updateDoc(doc(db, "venues", venue.id), {
+        subscriptionStatus: nextStatus,
+        isPublished: nextPublished,
+        validUntil: validUntilStr,
+        "subscription.status": nextStatus,
+        "subscription.validUntil": validUntilStr,
+      });
+
+      setActionMessage(
+        `Το κατάστημα "${venue.name}" είναι πλέον: ${
+          nextStatus === "active"
+            ? "✓ Ενεργό & Δημοσιευμένο"
+            : "⚠️ Σε Αναστολή (Κρυφό)"
+        }`
+      );
+    } catch (err) {
+      console.error(err);
+      alert("Σφάλμα ενημέρωσης συνδρομής.");
+    }
+  };
+
+  const handleCreatePartnerAndVenue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSubmitting(true);
+    setActionMessage(null);
+
+    const cleanEmail = newMerchantEmail.trim().toLowerCase();
+    const venueSlug = generateSlug(newVenueName) || `venue-${Date.now()}`;
+    const nextDate = new Date();
+    nextDate.setMonth(nextDate.getMonth() + 1);
+    const validUntilStr = nextDate.toLocaleDateString("el-GR");
+
+    let partnerUid = "";
+    let isExistingUser = false;
+
+    try {
+      const existingMerchant = merchants.find(
+        (m) => m.email?.toLowerCase() === cleanEmail
+      );
+
+      if (existingMerchant) {
+        partnerUid = existingMerchant.id;
+        isExistingUser = true;
+      } else {
+        const config = auth.app.options;
+        const secondaryAppName = `SecondaryAuthApp-${Date.now()}`;
+        const existingApps = getApps();
+        const secondaryApp =
+          existingApps.find((a) => a.name === secondaryAppName) ||
+          initializeApp(config, secondaryAppName);
+        const secondaryAuth = getAuth(secondaryApp);
+
+        try {
+          const cred = await createUserWithEmailAndPassword(
+            secondaryAuth,
+            cleanEmail,
+            newMerchantPassword
+          );
+          partnerUid = cred.user.uid;
+        } catch (authErr: unknown) {
+          const code = (authErr as { code?: string })?.code;
+
+          if (code === "auth/email-already-in-use") {
+            const qUser = query(
+              collection(db, "users"),
+              where("email", "==", cleanEmail)
+            );
+            const userSnap = await getDocs(qUser);
+
+            if (userSnap.empty) {
+              alert(
+                "Το email υπάρχει ήδη στο Firebase Auth, αλλά δεν βρέθηκε προφίλ στη συλλογή users."
+              );
+              return;
+            }
+            partnerUid = userSnap.docs[0].id;
+            isExistingUser = true;
+          } else {
+            throw authErr;
+          }
+        } finally {
+          await signOut(secondaryAuth).catch(() => {});
+          await deleteApp(secondaryApp).catch(() => {});
+        }
+
+        await setDoc(
+          doc(db, "merchants", partnerUid),
+          {
+            companyName: newCompanyName.trim(),
+            email: cleanEmail,
+            role: "merchant",
+            createdAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+
+      await setDoc(doc(db, "venues", venueSlug), {
+        ownerId: partnerUid,
+        ownerEmail: cleanEmail,
+        name: newVenueName.trim(),
+        slug: venueSlug,
+        category: newVenueCategory.trim(),
+        area: newVenueArea.trim(),
+        address: `${newVenueArea.trim()}, Αθήνα`,
+        phone: "+30 210 0000000",
+        hours: "13:00 - 00:30 καθημερινά",
+        description: `Επίσημη καταχώριση για το ${newVenueName.trim()}.`,
+        image:
+          "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80",
+        lat: 37.9838,
+        lng: 23.7275,
+        tableStatus: "plenty",
+        takeawayReady: true,
+        panicDealActive: false,
+        vibeTags: ["☀️ Έχει ήλιο έξω", "💻 Χαλαρό για δουλειά"],
+        isPublished: true,
+        subscriptionStatus: "active",
+        monthlyPrice: Number(newMonthlyPrice),
+        validUntil: validUntilStr,
+        subscription: {
+          plan: "monthly",
+          planLabel: "Μηνιαίο",
+          durationMonths: 1,
+          status: "active",
+          price: Number(newMonthlyPrice),
+          validUntil: validUntilStr,
+        },
+        createdAt: serverTimestamp(),
+      });
+
+      const successText = isExistingUser
+        ? `✅ Ο υπάρχων χρήστης (${cleanEmail}) αναβαθμίστηκε σε Συνεργάτη!`
+        : `✓ Ο νέος συνεργάτης (${cleanEmail}) και το κατάστημα δημιουργήθηκαν επιτυχώς!`;
+
+      setActionMessage(successText);
+      setNewCompanyName("");
+      setNewMerchantEmail("");
+      setNewMerchantPassword("");
+      setNewVenueName("");
+      setNewVenueArea("");
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code === "auth/weak-password") {
+        alert("Ο κωδικός πρόσβασης πρέπει να έχει τουλάχιστον 6 χαρακτήρες.");
+      } else if (code === "auth/invalid-email") {
+        alert("Η διεύθυνση email δεν είναι έγκυρη.");
+      } else {
+        console.error(err);
+        alert("Σφάλμα κατά την καταχώρηση συνεργάτη.");
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  if (authLoading || loading) {
+    return (
+      <div className="min-h-screen bg-surface flex items-center justify-center text-sm">
+        Έλεγχος διαπιστευτηρίων...
+      </div>
+    );
+  }
+
+  const isAuthorizedAdmin = Boolean(
+    currentUser?.email &&
+      ADMIN_EMAILS.map((e) => e.toLowerCase().trim()).includes(
+        currentUser.email.toLowerCase().trim()
+      )
+  );
+
+  if (!isAuthorizedAdmin) {
+    return (
+      <div className="min-h-screen bg-surface flex flex-col items-center justify-center p-6 space-y-4">
+        <h1 className="text-xl font-black text-text-main">
+          Περιορισμένη Πρόσβαση (403)
+        </h1>
+        <Link
+          href="/"
+          className="px-4 py-2 bg-brand text-white rounded-xl text-xs font-bold"
+        >
+          ← Επιστροφή στην Αρχική
+        </Link>
+      </div>
+    );
+  }
+
+  const pendingCount = applications.filter(
+    (a) => a.status === "pending" || a.status === "pre_approved"
+  ).length;
+
+  return (
+    <div className="min-h-screen bg-surface text-text-main p-6">
+      <header className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center justify-between pb-6 border-b border-border-theme gap-4">
+        <div>
+          <h1 className="text-2xl font-black text-text-main mt-1">Admin Panel</h1>
+          <p className="text-xs text-text-muted">
+            Διαχείριση αιτήσεων συνεργασίας, συνδρομών & αυτοματισμών
+          </p>
+        </div>
+        <Link
+          href="/"
+          className="text-xs bg-card px-3 py-2 rounded-xl text-text-main border border-border-theme font-bold"
+        >
+          ← Επιστροφή στην Εφαρμογή
+        </Link>
+      </header>
+
+      <main className="max-w-6xl mx-auto py-8 space-y-8">
+        {actionMessage && (
+          <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-xs font-bold flex justify-between items-center">
+            <span>{actionMessage}</span>
+            <button
+              onClick={() => setActionMessage(null)}
+              className="ml-4 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* --- 1. ΑΙΤΗΣΕΙΣ ΣΥΝΕΡΓΑΣΙΑΣ --- */}
+        <section className="bg-card border border-border-theme p-6 rounded-3xl shadow-sm space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold flex items-center gap-2">
+              <span>📋 Αιτήσεις Συνεργασίας</span>
+              {pendingCount > 0 && (
+                <span className="px-2 py-0.5 text-[11px] font-black bg-brand text-white rounded-full">
+                  {pendingCount} σε εξέλιξη
+                </span>
+              )}
+            </h2>
+          </div>
+
+          {applications.length === 0 ? (
+            <p className="text-xs text-text-muted py-4">
+              Δεν υπάρχουν αιτήσεις συνεργασίας ακόμα.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {applications.map((app) => {
+                const isBusy = processingAppId === app.id;
+                return (
+                  <div
+                    key={app.id}
+                    className="p-4 bg-subtle rounded-2xl border border-border-theme flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-black text-text-main">
+                          {app.venueName}
+                        </span>
+                        <span className="text-[11px] text-text-muted">
+                          ({app.venueArea} • {app.venueCategory})
+                        </span>
+
+                        {app.status === "pending" && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                            ⏳ Νέα Αίτηση
+                          </span>
+                        )}
+                        {app.status === "pre_approved" && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200">
+                            💳 Αναμονή Πληρωμής ({app.paymentReference})
+                          </span>
+                        )}
+                        {app.status === "active" && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            ✓ Ενεργοποιήθηκε
+                          </span>
+                        )}
+                        {app.status === "rejected" && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700 border border-red-200">
+                            ✕ Απορρίφθηκε
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-text-muted">
+                        <strong>Επιχείρηση:</strong> {app.companyName} •{" "}
+                        <strong>ΑΦΜ:</strong> {app.vatNumber} ({app.taxOffice})
+                      </div>
+                      <div className="text-text-muted">
+                        <strong>Επικοινωνία:</strong> {app.contactName} •{" "}
+                        {app.phone} • <span className="font-mono">{app.email}</span>
+                      </div>
+                      <div className="text-text-main font-semibold">
+                        Πακέτο: {app.planLabel} ({app.price}€ + ΦΠΑ) • Κωδικός:{" "}
+                        <span className="font-mono text-brand-text">
+                          {app.paymentReference}
+                        </span>
+                      </div>
+                      {app.notes && (
+                        <div className="text-[11px] italic text-text-muted">
+                          Σχόλιο: &quot;{app.notes}&quot;
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {app.status === "pending" && (
+                        <>
+                          <button
+                            disabled={isBusy}
+                            onClick={() => handlePreApproveApplication(app)}
+                            className="px-3.5 py-2 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl transition cursor-pointer disabled:opacity-50"
+                          >
+                            {isBusy
+                              ? "Αποστολή..."
+                              : "✓ Προέγκριση & Email Πληρωμής"}
+                          </button>
+                          <button
+                            disabled={isBusy}
+                            onClick={() => handleRejectApplication(app)}
+                            className="px-3 py-2 bg-card hover:bg-red-50 text-red-600 border border-red-200 font-semibold rounded-xl transition cursor-pointer disabled:opacity-50"
+                          >
+                            Απόρριψη
+                          </button>
+                        </>
+                      )}
+
+                      {app.status === "pre_approved" && (
+                        <>
+                          <button
+                            disabled={isBusy}
+                            onClick={() => handleActivateApplication(app)}
+                            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition cursor-pointer disabled:opacity-50 shadow-sm"
+                          >
+                            {isBusy
+                              ? "Ενεργοποίηση..."
+                              : "💶 Επιβεβαίωση Πληρωμής & Ενεργοποίηση"}
+                          </button>
+                          <button
+                            disabled={isBusy}
+                            onClick={() => handleRejectApplication(app)}
+                            className="px-3 py-2 bg-card hover:bg-red-50 text-red-600 border border-red-200 font-semibold rounded-xl transition cursor-pointer disabled:opacity-50"
+                          >
+                            Ακύρωση
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* --- 2. ΚΕΝΤΡΙΚΟΣ ΕΛΕΓΧΟΣ (ΚΑΙΡΟΣ & AUTOMATIONS) --- */}
+        <section className="bg-card border border-border-theme p-6 rounded-3xl shadow-sm space-y-4">
+          <h2 className="text-base font-bold">
+            ⚙️ Κεντρικός Έλεγχος Πλατφόρμας (Global Automations)
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-4 bg-subtle rounded-2xl border border-border-theme flex justify-between items-center">
+              <div>
+                <h3 className="font-bold text-sm">🌧️ Προσομοίωση Βροχής</h3>
+                <p className="text-xs text-text-muted mt-1">
+                  Ενεργοποιεί μαζικά τα &quot;Weather Deals&quot; στους πελάτες.
+                </p>
+              </div>
+              <button
+                onClick={() =>
+                  toggleSystemSetting("isRaining", systemSettings.isRaining)
+                }
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  systemSettings.isRaining
+                    ? "bg-sky-600 text-white"
+                    : "bg-card border border-border-theme"
+                }`}
+              >
+                {systemSettings.isRaining ? "ON (Βρέχει)" : "OFF"}
+              </button>
+            </div>
+
+            <div className="p-4 bg-subtle rounded-2xl border border-border-theme flex justify-between items-center">
+              <div>
+                <h3 className="font-bold text-sm">💌 &quot;Miss You&quot; Κουπόνι</h3>
+                <p className="text-xs text-text-muted mt-1">
+                  Εμφανίζει το banner επιστροφής πελατών.
+                </p>
+              </div>
+              <button
+                onClick={() =>
+                  toggleSystemSetting(
+                    "globalMissYou",
+                    systemSettings.globalMissYou
+                  )
+                }
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  systemSettings.globalMissYou
+                    ? "bg-purple-600 text-white"
+                    : "bg-card border border-border-theme"
+                }`}
+              >
+                {systemSettings.globalMissYou ? "ON" : "OFF"}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* --- 3. ΧΕΙΡΟΚΙΝΗΤΗ ΔΗΜΙΟΥΡΓΙΑ --- */}
+        <section className="bg-card border border-border-theme p-6 rounded-3xl shadow-sm space-y-4">
+          <h2 className="text-base font-bold">
+            ➕ Χειροκίνητη Δημιουργία Συνεργάτη & Καταστήματος
+          </h2>
+          <form
+            onSubmit={handleCreatePartnerAndVenue}
+            className="bg-subtle p-5 rounded-2xl border border-border-theme space-y-4 text-xs"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+              <input
+                required
+                type="text"
+                placeholder="Επωνυμία Επιχείρησης *"
+                value={newCompanyName}
+                onChange={(e) => setNewCompanyName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-border-theme bg-card"
+              />
+              <input
+                required
+                type="email"
+                placeholder="Email Συνεργάτη *"
+                value={newMerchantEmail}
+                onChange={(e) => setNewMerchantEmail(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-border-theme bg-card"
+              />
+              <input
+                required
+                type="text"
+                minLength={6}
+                placeholder="Αρχικός Κωδικός *"
+                value={newMerchantPassword}
+                onChange={(e) => setNewMerchantPassword(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-border-theme bg-card"
+              />
+              <input
+                required
+                type="text"
+                placeholder="Όνομα Καταστήματος *"
+                value={newVenueName}
+                onChange={(e) => setNewVenueName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-border-theme bg-card"
+              />
+              <input
+                required
+                type="text"
+                placeholder="Περιοχή *"
+                value={newVenueArea}
+                onChange={(e) => setNewVenueArea(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-border-theme bg-card"
+              />
+              <div className="flex gap-2">
+                <input
+                  required
+                  type="text"
+                  placeholder="Κατηγορία"
+                  value={newVenueCategory}
+                  onChange={(e) => setNewVenueCategory(e.target.value)}
+                  className="w-2/3 px-3 py-2 rounded-xl border border-border-theme bg-card"
+                />
+                <input
+                  required
+                  type="number"
+                  min={10}
+                  placeholder="Τιμή €"
+                  value={newMonthlyPrice}
+                  onChange={(e) => setNewMonthlyPrice(Number(e.target.value))}
+                  className="w-1/3 px-3 py-2 rounded-xl border border-border-theme bg-card"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="px-5 py-2.5 bg-brand text-white font-bold rounded-xl disabled:opacity-50 cursor-pointer"
+            >
+              {isSubmitting
+                ? "Καταχώριση..."
+                : "+ Δημιουργία Συνεργάτη & Καταστήματος"}
+            </button>
+          </form>
+        </section>
+
+        {/* --- 4. ΕΓΓΕΓΡΑΜΜΕΝΑ ΚΑΤΑΣΤΗΜΑΤΑ --- */}
+        <section className="bg-card border border-border-theme p-6 rounded-3xl shadow-sm space-y-4">
+          <h2 className="text-base font-bold">🏢 Εγγεγραμμένα Καταστήματα</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-border-theme uppercase text-[10px] tracking-wider text-text-muted">
+                  <th className="py-3 px-3">Κατάστημα</th>
+                  <th className="py-3 px-3">Περιοχή</th>
+                  <th className="py-3 px-3">Email Συνεργάτη</th>
+                  <th className="py-3 px-3">Συνδρομή</th>
+                  <th className="py-3 px-3 text-right">Ενέργειες</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-theme">
+                {venues.map((v) => {
+                  const status =
+                    v.subscription?.status || v.subscriptionStatus || "active";
+                  const isPublished = v.isPublished !== false && status === "active";
+                  const planText = v.subscription?.planLabel || "Μηνιαίο";
+                  const price = v.subscription?.price ?? v.monthlyPrice ?? 49;
+                  const validUntil = v.subscription?.validUntil || v.validUntil;
+
+                  return (
+                    <tr key={v.id} className="hover:bg-subtle/50 transition">
+                      <td className="py-3 px-3 font-bold">{v.name}</td>
+                      <td className="py-3 px-3 text-text-muted">{v.area}</td>
+                      <td className="py-3 px-3 font-mono">
+                        {v.ownerEmail || "—"}
+                      </td>
+                      <td className="py-3 px-3">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                            isPublished
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-red-50 text-red-700 border-red-200"
+                          }`}
+                        >
+                          {isPublished
+                            ? `✓ ${planText} (${price}€)${validUntil ? ` • έως ${validUntil}` : ""}`
+                            : "⚠️ Σε Αναστολή"}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right space-x-2">
+                        <button
+                          onClick={() => toggleVenueSubscription(v)}
+                          className="px-2.5 py-1.5 bg-subtle rounded-lg border border-border-theme font-medium cursor-pointer"
+                        >
+                          {isPublished ? "Αναστολή" : "Ενεργοποίηση"}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+===== FILE: app/login/page.tsx =====
+"use client";
+
+import { BoostOutLogo } from "@/components/BoostOutLogo";
+import { useState, useEffect, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInWithPopup,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  signOut,
+  updateProfile,
+  User,
+} from "firebase/auth";
+import {
+  doc,
+  getDoc,
+  setDoc,
+  collection,
+  query,
+  where,
+  getDocs,
+  serverTimestamp,
+} from "firebase/firestore";
+import { auth, db } from "@/lib/firebase";
+
+type UserRole = "customer" | "merchant";
+type AuthMode = "signin" | "signup";
+
+async function checkIsMerchant(uid: string, email?: string | null): Promise<boolean> {
+  const mSnap = await getDoc(doc(db, "merchants", uid));
+  if (mSnap.exists()) return true;
+
+  if (email) {
+    const q = query(
+      collection(db, "merchants"),
+      where("email", "==", email.toLowerCase().trim())
+    );
+    const snap = await getDocs(q);
+    if (!snap.empty) return true;
+  }
+  return false;
+}
+
+function LampLoginContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [lampOn, setLampOn] = useState(true);
+  const [pullingCord, setPullingCord] = useState(false);
+
+  const initialRole: UserRole =
+    searchParams.get("role") === "merchant" ? "merchant" : "customer";
+  const [role, setRole] = useState<UserRole>(initialRole);
+  const [mode, setMode] = useState<AuthMode>("signin");
+
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  // Νέος χρήστης με Google που πρέπει να βάλει/επιβεβαιώσει το όνομά του
+  const [pendingGoogleUser, setPendingGoogleUser] = useState<User | null>(null);
+  const [googleNameInput, setGoogleNameInput] = useState("");
+
+  // Συγχρονισμός με το αποθηκευμένο Light / Dark theme της εφαρμογής
+  useEffect(() => {
+    const savedTheme = localStorage.getItem("boostout_theme");
+    if (
+      savedTheme === "dark" ||
+      (!savedTheme && window.matchMedia("(prefers-color-scheme: dark)").matches)
+    ) {
+      document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setCheckingAuth(false);
+        return;
+      }
+
+      // Αν συνδέθηκε με email/password και ΔΕΝ έχει επιβεβαιώσει το email του, τον κρατάμε εδώ
+      const isPasswordUser = user.providerData.some(
+        (p) => p.providerId === "password"
+      );
+      if (isPasswordUser && !user.emailVerified) {
+        setCheckingAuth(false);
+        return;
+      }
+
+      try {
+        const isMerch = await checkIsMerchant(user.uid, user.email);
+        if (isMerch && role === "merchant") {
+          router.replace("/merchant");
+          return;
+        }
+
+        // Αν μπήκε με Google για 1η φορά (δεν έχει ακόμα doc στο users), ζητάμε όνομα
+        const userSnap = await getDoc(doc(db, "users", user.uid));
+        if (!userSnap.exists()) {
+          setPendingGoogleUser(user);
+          setGoogleNameInput(user.displayName || "");
+          setCheckingAuth(false);
+          return;
+        }
+
+        router.replace("/explore");
+      } catch {
+        setCheckingAuth(false);
+      }
+    });
+    return () => unsub();
+  }, [router, role]);
+
+  const handleToggleLamp = () => {
+    setPullingCord(true);
+    try {
+      const ctx = new (window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(lampOn ? 240 : 420, ctx.currentTime);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.06);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.06);
+    } catch {
+      // ignore
+    }
+
+    setTimeout(() => {
+      setLampOn((prev) => !prev);
+      setPullingCord(false);
+    }, 160);
+  };
+
+  const handleForgotPassword = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    if (!email.trim()) {
+      setErrorMsg("Συμπλήρωσε πρώτα το email σου για να σου στείλουμε link επαναφοράς.");
+      return;
+    }
+    setLoading(true);
+    try {
+      await sendPasswordResetEmail(auth, email.trim(), {
+        url: `${window.location.origin}/login`,
+        handleCodeInApp: false,
+      });
+      setInfoMsg(
+        "✓ Σας στάλθηκε email επαναφοράς κωδικού. Ελέγξτε τα εισερχόμενά σας (ή τα Spam)."
+      );
+    } catch {
+      setErrorMsg("Αδυναμία αποστολής email επαναφοράς. Έλεγξε τη διεύθυνση email.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setLoading(true);
+
+    try {
+      if (mode === "signin") {
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+
+        // Έλεγχος επιβεβαίωσης email (για Πελάτες)
+        if (role === "customer" && !cred.user.emailVerified) {
+          await sendEmailVerification(cred.user, {
+            url: `${window.location.origin}/login`,
+          });
+          await signOut(auth);
+          setErrorMsg(
+            "Το email σου δεν έχει επιβεβαιωθεί ακόμα. Σου στείλαμε νέο link επιβεβαίωσης — έλεγξε τα εισερχόμενά σου (ή τα Spam)."
+          );
+          setLoading(false);
+          return;
+        }
+
+        if (role === "merchant") {
+          const isMerch = await checkIsMerchant(cred.user.uid, cred.user.email);
+          if (!isMerch) {
+            setErrorMsg(
+              "Αυτός ο λογαριασμός δεν είναι ενεργός Συνεργάτης. Άλλαξε σε «Πελάτης» ή υπέβαλε Αίτηση Συνεργασίας."
+            );
+            setLoading(false);
+            return;
+          }
+          router.push("/merchant");
+        } else {
+          router.push("/explore");
+        }
+      } else {
+        // ΕΓΓΡΑΦΗ ΠΕΛΑΤΗ με υποχρεωτική επιβεβαίωση email
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const cleanName = name.trim() || "Επισκέπτης";
+
+        await updateProfile(cred.user, { displayName: cleanName });
+
+        await setDoc(doc(db, "users", cred.user.uid), {
+          email: cred.user.email?.toLowerCase(),
+          displayName: cleanName,
+          name: cleanName,
+          streak: 0,
+          favorites: [],
+          createdAt: serverTimestamp(),
+        });
+
+        await sendEmailVerification(cred.user, {
+          url: `${window.location.origin}/login`,
+        });
+
+        await signOut(auth);
+        setMode("signin");
+        setPassword("");
+        setInfoMsg(
+          "✓ Ο λογαριασμός δημιουργήθηκε! Σου στείλαμε email επιβεβαίωσης. Πάτα το link στο email σου (έλεγξε και τα Spam) για να μπορέσεις να συνδεθείς."
+        );
+      }
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || "";
+      if (code.includes("invalid-credential") || code.includes("wrong-password")) {
+        setErrorMsg(
+          "Λάθος email ή κωδικός πρόσβασης. (Αν είχες εγγραφεί με Google, πάτα «Συνέχεια με Google» παρακάτω.)"
+        );
+      } else if (code.includes("email-already-in-use")) {
+        setErrorMsg(
+          "Υπάρχει ήδη λογαριασμός με αυτό το email. Δοκίμασε «Είσοδος» ή «Συνέχεια με Google»."
+        );
+      } else if (code.includes("weak-password")) {
+        setErrorMsg("Ο κωδικός πρέπει να έχει τουλάχιστον 6 χαρακτήρες.");
+      } else {
+        setErrorMsg("Παρουσιάστηκε σφάλμα. Δοκίμασε ξανά.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleAuth = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setLoading(true);
+    try {
+      const provider = new GoogleAuthProvider();
+      const cred = await signInWithPopup(auth, provider);
+
+      if (role === "merchant") {
+        const isMerch = await checkIsMerchant(cred.user.uid, cred.user.email);
+        if (!isMerch) {
+          await signOut(auth);
+          setErrorMsg(
+            "Δεν βρέθηκε ενεργός λογαριασμός Συνεργάτη για αυτό το Google email. Υπέβαλε πρώτα Αίτηση Συνεργασίας."
+          );
+          setLoading(false);
+          return;
+        }
+        router.push("/merchant");
+      } else {
+        // Έλεγχος αν ο χρήστης υπάρχει ήδη στη βάση
+        const userSnap = await getDoc(doc(db, "users", cred.user.uid));
+        if (!userSnap.exists()) {
+          // 1η φορά με Google → ζητάμε να επιβεβαιώσει/γράψει το όνομά του
+          setPendingGoogleUser(cred.user);
+          setGoogleNameInput(cred.user.displayName || "");
+          setLoading(false);
+          return;
+        }
+        router.push("/explore");
+      }
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || "";
+      if (code.includes("account-exists-with-different-credential")) {
+        setErrorMsg(
+          "Υπάρχει ήδη λογαριασμός με αυτό το email μέσω κωδικού. Συνδέσου με Email & Κωδικό."
+        );
+      } else {
+        setErrorMsg("Η σύνδεση με Google ακυρώθηκε.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCompleteGoogleProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingGoogleUser || googleNameInput.trim().length < 2) {
+      setErrorMsg("Παρακαλώ συμπλήρωσε το ονοματεπώνυμό σου (τουλάχιστον 2 χαρακτήρες).");
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const cleanName = googleNameInput.trim();
+      await updateProfile(pendingGoogleUser, { displayName: cleanName });
+      await setDoc(
+        doc(db, "users", pendingGoogleUser.uid),
+        {
+          email: pendingGoogleUser.email?.toLowerCase(),
+          displayName: cleanName,
+          name: cleanName,
+          streak: 0,
+          favorites: [],
+          createdAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      setPendingGoogleUser(null);
+      router.push("/explore");
+    } catch {
+      setErrorMsg("Σφάλμα κατά την αποθήκευση του προφίλ. Δοκίμασε ξανά.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (checkingAuth) {
+    return <div className="min-h-screen bg-surface" />;
+  }
+
+  const isMerchant = role === "merchant";
+  const glowColor = isMerchant ? "rgba(14, 165, 233, 0.22)" : "rgba(249, 115, 22, 0.22)";
+  const bulbFill = !lampOn ? "#475569" : isMerchant ? "#38bdf8" : "#fb923c";
+  const accentBg = isMerchant
+    ? "bg-sky-600 hover:bg-sky-700 text-white"
+    : "bg-brand hover:bg-brand-hover text-white";
+
+  return (
+    <div className="min-h-screen bg-surface text-text-main flex flex-col justify-between relative overflow-hidden select-none transition-colors duration-300">
+      {/* Ambient Background Glow */}
+      <div
+        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[780px] h-[520px] rounded-full blur-[130px] transition-all duration-700"
+        style={{
+          background: lampOn ? glowColor : "transparent",
+        }}
+      />
+
+      {/* Top Bar */}
+      <header className="relative z-10 max-w-6xl w-full mx-auto px-6 pt-6 flex items-center justify-between">
+        <Link href="/" className="flex items-center gap-2.5">
+          <span className={isMerchant ? "text-sky-600" : "text-brand"}>
+            <BoostOutLogo showTagline={false} />
+          </span>
+
+          <span className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-subtle border border-border-theme text-text-muted">
+            {isMerchant ? "B2B Partner Portal" : "Είσοδος"}
+          </span>
+        </Link>
+
+        <div className="flex items-center gap-2">
+          <Link
+            href="/"
+            className="text-xs font-semibold px-3.5 py-1.5 rounded-full bg-card hover:bg-subtle border border-border-theme text-text-main transition shadow-sm"
+          >
+            ← Αρχική
+          </Link>
+          <button
+            type="button"
+            onClick={handleToggleLamp}
+            className="text-xs font-semibold px-3.5 py-1.5 rounded-full bg-card hover:bg-subtle border border-border-theme text-text-main transition cursor-pointer shadow-sm"
+          >
+            {lampOn ? "💡 Σβήσε το φως" : "🔦 Άναψε το φως"}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Split Area */}
+      <main className="relative z-10 max-w-5xl w-full mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+        {/* ΑΡΙΣΤΕΡΑ: ΔΙΑΔΡΑΣΤΙΚΗ ΛΑΜΠΑ */}
+        <div className="lg:col-span-5 flex flex-col items-center justify-center relative">
+          <div className="relative w-72 h-80 flex items-center justify-center">
+            <div
+              className={`absolute top-24 left-28 w-72 h-64 origin-top-left pointer-events-none transition-opacity duration-500 ${
+                lampOn ? "opacity-100" : "opacity-0"
+              }`}
+              style={{
+                background: isMerchant
+                  ? "linear-gradient(135deg, rgba(14,165,233,0.3) 0%, rgba(14,165,233,0.02) 75%, transparent 100%)"
+                  : "linear-gradient(135deg, rgba(249,115,22,0.3) 0%, rgba(249,115,22,0.02) 75%, transparent 100%)",
+                clipPath: "polygon(15% 0%, 45% 0%, 100% 100%, 0% 100%)",
+                filter: "blur(10px)",
+              }}
+            />
+
+            <svg
+              viewBox="0 0 260 320"
+              className="w-full h-full drop-shadow-xl overflow-visible"
+            >
+              <ellipse cx="95" cy="296" rx="52" ry="12" fill="#334155" />
+              <ellipse cx="95" cy="292" rx="44" ry="9" fill="#475569" />
+              <line x1="95" y1="290" x2="62" y2="185" stroke="#64748b" strokeWidth="8" strokeLinecap="round" />
+              <circle cx="62" cy="185" r="9" fill="#f59e0b" />
+              <circle cx="62" cy="185" r="4" fill="#1e293b" />
+              <line x1="62" y1="185" x2="118" y2="92" stroke="#64748b" strokeWidth="7" strokeLinecap="round" />
+              <circle cx="118" cy="92" r="8" fill="#f59e0b" />
+              <path
+                d="M 105 85 C 125 62, 168 68, 182 104 L 112 134 C 98 114, 96 96, 105 85 Z"
+                fill="#1e293b"
+                stroke="#475569"
+                strokeWidth="2"
+              />
+              <ellipse
+                cx="148"
+                cy="120"
+                rx="24"
+                ry="11"
+                transform="rotate(-23 148 120)"
+                fill={bulbFill}
+                className="transition-colors duration-300"
+              />
+              <g
+                onClick={handleToggleLamp}
+                className="cursor-pointer group"
+                style={{
+                  transform: pullingCord ? "translateY(14px)" : "translateY(0px)",
+                  transition: "transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1)",
+                }}
+              >
+                <rect x="130" y="122" width="36" height="75" fill="transparent" />
+                <line
+                  x1="148"
+                  y1="124"
+                  x2="148"
+                  y2="178"
+                  stroke="#94a3b8"
+                  strokeWidth="2.5"
+                  strokeDasharray="3 2"
+                />
+                <circle
+                  cx="148"
+                  cy="183"
+                  r="7"
+                  fill={isMerchant ? "#0284c7" : "#f97316"}
+                  className="group-hover:scale-125 transition-transform origin-center"
+                />
+              </g>
+            </svg>
+          </div>
+
+          <p className="text-xs text-text-muted text-center max-w-xs mt-1">
+            Τράβηξε το <span className="text-text-main font-bold">κορδόνι της λάμπας</span> για να ανάψεις ή να σβήσεις τον φωτισμό.
+          </p>
+        </div>
+
+        {/* ΔΕΞΙΑ: ΚΑΡΤΑ ΕΙΣΟΔΟΥ / ΕΓΓΡΑΦΗΣ (με tokens από globals.css) */}
+        <div className="lg:col-span-7">
+          <div
+            className={`rounded-3xl p-6 sm:p-8 border transition-all duration-500 bg-card border-border-theme shadow-lg ${
+              lampOn ? "opacity-100" : "opacity-55 hover:opacity-90"
+            }`}
+          >
+            {/* ΒΗΜΑ ΟΝΟΜΑΤΟΣ ΓΙΑ ΝΕΟΥΣ ΧΡΗΣΤΕΣ GOOGLE */}
+            {pendingGoogleUser ? (
+              <form onSubmit={handleCompleteGoogleProfile} className="space-y-5">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-brand-text">
+                    Ολοκλήρωση Εγγραφής Google
+                  </span>
+                  <h1 className="text-2xl font-black text-text-main mt-1">
+                    Καλώς ήρθες στο Boost Out! 👋
+                  </h1>
+                  <p className="text-xs text-text-muted mt-1">
+                    Πώς θα ήθελες να εμφανίζεται το όνομά σου στον λογαριασμό σου ({pendingGoogleUser.email});
+                  </p>
+                </div>
+
+                {errorMsg && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                    ⚠️ {errorMsg}
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-bold text-text-muted mb-1">
+                    Ονοματεπώνυμο *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    value={googleNameInput}
+                    onChange={(e) => setGoogleNameInput(e.target.value)}
+                    placeholder="π.χ. Γιάννης Παπαδόπουλος"
+                    className="w-full px-4 py-3 rounded-xl bg-subtle border border-border-theme text-sm text-text-main placeholder:text-text-muted focus:outline-none focus:border-brand"
+                  />
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await signOut(auth);
+                      setPendingGoogleUser(null);
+                    }}
+                    className="px-4 py-3 rounded-xl bg-subtle hover:bg-border-theme text-text-main text-xs font-bold transition cursor-pointer"
+                  >
+                    Ακύρωση
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="flex-1 py-3 rounded-xl bg-brand hover:bg-brand-hover text-white font-black text-sm transition shadow-sm cursor-pointer disabled:opacity-50"
+                  >
+                    {loading ? "Αποθήκευση..." : "Ολοκλήρωση & Είσοδος →"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                {/* ΕΠΙΛΟΓΗ ΡΟΛΟΥ */}
+                <div className="mb-6">
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-text-muted mb-2">
+                    1. Επίλεξε Περιβάλλον Εισόδου
+                  </label>
+                  <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-subtle border border-border-theme">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRole("customer");
+                        setLampOn(true);
+                        setErrorMsg(null);
+                        setInfoMsg(null);
+                      }}
+                      className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 cursor-pointer ${
+                        role === "customer"
+                          ? "bg-brand text-white shadow-sm"
+                          : "text-text-muted hover:text-text-main"
+                      }`}
+                    >
+                      <span>🍽️</span> Είμαι Πελάτης
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRole("merchant");
+                        setLampOn(true);
+                        setErrorMsg(null);
+                        setInfoMsg(null);
+                      }}
+                      className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 cursor-pointer ${
+                        role === "merchant"
+                          ? "bg-sky-600 text-white shadow-sm"
+                          : "text-text-muted hover:text-text-main"
+                      }`}
+                    >
+                      <span>🏪</span> Είμαι Μαγαζάτορας
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mb-5">
+                  <h1 className="text-2xl font-black text-text-main">
+                    {isMerchant
+                      ? mode === "signin"
+                        ? "Πύλη Συνεργατών Εστίασης"
+                        : "Γίνε Συνεργάτης Boost Out"
+                      : mode === "signin"
+                      ? "Καλώς ήρθες στο Boost Out"
+                      : "Δημιούργησε Λογαριασμό"}
+                  </h1>
+                  <p className="text-xs text-text-muted mt-1">
+                    {isMerchant
+                      ? "Διαχειρίσου τραπέζια, Flash Deals και κρατήσεις σε πραγματικό χρόνο."
+                      : "Κλείσε τραπέζι τις σωστές ώρες και κέρδισε έως -50% έκπτωση."}
+                  </p>
+                </div>
+
+                {/* Tabs */}
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-subtle border border-border-theme mb-5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode("signin");
+                      setErrorMsg(null);
+                      setInfoMsg(null);
+                    }}
+                    className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      mode === "signin"
+                        ? "bg-card text-text-main shadow-sm"
+                        : "text-text-muted hover:text-text-main"
+                    }`}
+                  >
+                    Είσοδος (Sign In)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode("signup");
+                      setErrorMsg(null);
+                      setInfoMsg(null);
+                    }}
+                    className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      mode === "signup"
+                        ? "bg-card text-text-main shadow-sm"
+                        : "text-text-muted hover:text-text-main"
+                    }`}
+                  >
+                    {isMerchant ? "Αίτηση Συνεργασίας" : "Εγγραφή (Sign Up)"}
+                  </button>
+                </div>
+
+                {errorMsg && (
+                  <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                    ⚠️ {errorMsg}
+                  </div>
+                )}
+
+                {infoMsg && (
+                  <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                    {infoMsg}
+                  </div>
+                )}
+
+                {isMerchant && mode === "signup" ? (
+                  <div className="space-y-4 py-2">
+                    <div className="p-4 rounded-2xl bg-subtle border border-border-theme text-xs text-text-main space-y-2 leading-relaxed">
+                      <p className="font-bold text-sky-600">
+                        Πώς λειτουργεί η εγγραφή καταστήματος:
+                      </p>
+                      <ol className="list-decimal list-inside space-y-1 text-text-muted">
+                        <li>Υποβάλλεις τα στοιχεία επιχείρησης (ΑΦΜ) &amp; καταστήματος.</li>
+                        <li>Ξεκινάς με 6 μήνες ΔΩΡΕΑΝ ανά κατάστημα.</li>
+                        <li>Η ομάδα μας ελέγχει την αίτηση &amp; ενεργοποιεί τον λογαριασμό σου.</li>
+                      </ol>
+                    </div>
+
+                    <Link
+                      href="/merchant/apply"
+                      className="block w-full text-center py-3.5 rounded-xl font-black text-sm bg-sky-600 hover:bg-sky-700 text-white transition shadow-sm"
+                    >
+                      Υποβολή Αίτησης Συνεργασίας →
+                    </Link>
+                  </div>
+                ) : (
+                  <>
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                      {mode === "signup" && !isMerchant && (
+                        <div>
+                          <label className="block text-[11px] font-bold text-text-muted mb-1">
+                            Ονοματεπώνυμο
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={name}
+                            onChange={(e) => setName(e.target.value)}
+                            placeholder="π.χ. Γιάννης Παπαδόπουλος"
+                            className="w-full px-4 py-3 rounded-xl bg-subtle border border-border-theme text-sm text-text-main placeholder:text-text-muted focus:outline-none focus:border-brand"
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-text-muted mb-1">
+                          {isMerchant ? "Εταιρικό Email" : "Email"}
+                        </label>
+                        <input
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder={isMerchant ? "info@restaurant.gr" : "you@example.com"}
+                          className="w-full px-4 py-3 rounded-xl bg-subtle border border-border-theme text-sm text-text-main placeholder:text-text-muted focus:outline-none focus:border-brand"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-[11px] font-bold text-text-muted">
+                            Κωδικός Πρόσβασης
+                          </label>
+                          {mode === "signin" && (
+                            <button
+                              type="button"
+                              onClick={handleForgotPassword}
+                              className="text-[11px] text-text-muted hover:text-text-main underline cursor-pointer"
+                            >
+                              Ξέχασες τον κωδικό;
+                            </button>
+                          )}
+                        </div>
+                        <div className="relative">
+                          <input
+                            type={showPassword ? "text" : "password"}
+                            required
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder="••••••••"
+                            className="w-full px-4 py-3 rounded-xl bg-subtle border border-border-theme text-sm text-text-main placeholder:text-text-muted focus:outline-none focus:border-brand pr-12"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((prev) => !prev)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-text-muted hover:text-text-main cursor-pointer"
+                          >
+                            {showPassword ? "🙈" : "👁️"}
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className={`w-full py-3.5 rounded-xl font-black text-sm transition shadow-sm cursor-pointer disabled:opacity-50 ${accentBg}`}
+                      >
+                        {loading
+                          ? "Σύνδεση..."
+                          : isMerchant
+                          ? "Είσοδος στο Merchant Dashboard →"
+                          : mode === "signin"
+                          ? "Είσοδος στο Boost Out →"
+                          : "Εγγραφή & Αποστολή Επιβεβαίωσης →"}
+                      </button>
+                    </form>
+
+                    {/* Divider & Google Sign-In */}
+                    <div className="my-5 flex items-center gap-3">
+                      <div className="h-px flex-1 bg-border-theme" />
+                      <span className="text-[10px] uppercase tracking-widest text-text-muted font-bold">
+                        ή συνέχεια με
+                      </span>
+                      <div className="h-px flex-1 bg-border-theme" />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleGoogleAuth}
+                      disabled={loading}
+                      className="w-full py-3 rounded-xl bg-subtle hover:bg-border-theme border border-border-theme text-xs font-bold text-text-main flex items-center justify-center gap-2.5 transition cursor-pointer"
+                    >
+                      <span className="text-base">G</span> Συνέχεια με Google (
+                      {isMerchant ? "Ενεργός Συνεργάτης" : "Πελάτης"})
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </main>
+
+      <footer className="relative z-10 text-center pb-5 text-[11px] text-text-muted">
+        Boost Out Platform • Διαχωρισμένο περιβάλλον Επισκεπτών &amp; Επιχειρήσεων Εστίασης
+      </footer>
+    </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-surface" />}>
+      <LampLoginContent />
+    </Suspense>
+  );
+}
+
+===== FILE: app/merchant/login/page.tsx =====
+"use client";
+
+import { useEffect } from "react";
+import { onAuthStateChanged } from "firebase/auth";
+import { doc, getDoc, collection, query, where, getDocs } from "firebase/firestore";
+import { auth, db } from "@/lib/firebase";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import {
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+} from "firebase/auth";
+
+
+export default function MerchantAuthPage() {
+  const router = useRouter();
+  const [isForgotMode, setIsForgotMode] = useState(false);
+
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim()) {
+      setErrorMsg("Παρακαλώ συμπληρώστε το εταιρικό σας email.");
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setInfoMsg("Σας στάλθηκε email επαναφοράς κωδικού. Ελέγξτε τα εισερχόμενά σας.");
+    } catch (err: unknown) {
+      console.error(err);
+      setErrorMsg("Σφάλμα κατά την αποστολή email επαναφοράς.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    try {
+      const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const user = userCredential.user;
+
+      // Έλεγχος ότι ο λογαριασμός είναι όντως merchant
+      const merchantDoc = await getDoc(doc(db, "merchants", user.uid));
+      if (!merchantDoc.exists()) {
+        setErrorMsg("Δεν βρέθηκε εγκεκριμένος λογαριασμός συνεργάτη με αυτά τα στοιχεία.");
+        setLoading(false);
+        return;
+      }
+
+      router.push("/merchant");
+    } catch (err: unknown) {
+      console.error(err);
+      const code = (err as { code?: string })?.code;
+      if (
+        code === "auth/invalid-credential" ||
+        code === "auth/wrong-password" ||
+        code === "auth/user-not-found"
+      ) {
+        setErrorMsg("Λανθασμένο email ή κωδικός πρόσβασης.");
+      } else {
+        setErrorMsg("Παρουσιάστηκε σφάλμα κατά τη σύνδεση. Παρακαλώ δοκιμάστε ξανά.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user) return;
+
+      // Έλεγχος αν είναι ήδη εγγεγραμμένος Merchant
+      const mSnap = await getDoc(doc(db, "merchants", user.uid));
+      if (mSnap.exists()) {
+        router.replace("/merchant");
+        return;
+      }
+
+      if (user.email) {
+        const q = query(
+          collection(db, "merchants"),
+          where("email", "==", user.email.toLowerCase().trim())
+        );
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          router.replace("/merchant");
+        }
+      }
+    });
+
+    return () => unsub();
+  }, [router]);
+
+  return (
+    <div className="min-h-screen bg-surface text-text-main flex flex-col justify-center items-center p-6">
+      <div className="w-full max-w-md space-y-6">
+        <div className="text-center space-y-2">
+          <Link href="/" className="inline-block text-2xl font-black text-brand tracking-tight">
+            Boost Out
+          </Link>
+          <div className="inline-block bg-brand-light text-brand-text text-[11px] font-bold px-3 py-1 rounded-full border border-brand-border block w-fit mx-auto">
+            Πύλη Συνεργατών Εστίασης
+          </div>
+          <h1 className="text-xl font-bold text-text-main">
+            {isForgotMode ? "Επαναφορά Κωδικού Συνεργάτη" : "Είσοδος Υπευθύνου Καταστήματος"}
+          </h1>
+          <p className="text-xs text-text-muted">
+            {isForgotMode
+              ? "Εισάγετε το εταιρικό email διαχείρισης για να λάβετε σύνδεσμο επαναφοράς."
+              : "Συνδεθείτε με τα διαπιστευτήρια που σας παραχώρησε η διαχείριση της πλατφόρμας."}
+          </p>
+        </div>
+
+        <div className="bg-card border border-border-theme p-6 md:p-8 rounded-3xl shadow-sm space-y-5">
+          {isForgotMode ? (
+            <form onSubmit={handleForgotPassword} className="space-y-4">
+              <div>
+                <label className="block text-xs text-text-muted font-semibold mb-1">
+                  Εταιρικό Email *
+                </label>
+                <input
+                  required
+                  type="email"
+                  placeholder="manager@restaurant.gr"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                />
+              </div>
+
+              {errorMsg && (
+                <div className="p-3 bg-red-50 border border-red-200 text-red-600 rounded-xl text-xs font-semibold text-center">
+                  {errorMsg}
+                </div>
+              )}
+
+              {infoMsg && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold text-center">
+                  {infoMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-sm transition disabled:opacity-50 shadow-sm cursor-pointer"
+              >
+                {loading ? "Αποστολή..." : "Αποστολή Συνδέσμου Επαναφοράς"}
+              </button>
+
+              <div className="text-center pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsForgotMode(false);
+                    setErrorMsg(null);
+                    setInfoMsg(null);
+                  }}
+                  className="text-xs text-text-muted hover:text-brand transition cursor-pointer underline"
+                >
+                  ← Επιστροφή στη Σύνδεση
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs text-text-muted font-semibold mb-1">
+                  Εταιρικό Email *
+                </label>
+                <input
+                  required
+                  type="email"
+                  placeholder="manager@restaurant.gr"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="block text-xs text-text-muted font-semibold">
+                    Κωδικός Πρόσβασης *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsForgotMode(true);
+                      setErrorMsg(null);
+                      setInfoMsg(null);
+                    }}
+                    className="text-[11px] text-brand-text hover:underline cursor-pointer font-medium"
+                  >
+                    Ξέχασα τον κωδικό μου
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <input
+                    required
+                    type={showPassword ? "text" : "password"}
+                    placeholder="Κωδικός πρόσβασης"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 pr-10 text-sm text-text-main focus:outline-none focus:border-brand"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-main p-1 cursor-pointer"
+                  >
+                    {showPassword ? (
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18" />
+                      </svg>
+                    ) : (
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {errorMsg && (
+                <div className="p-3 bg-red-50 border border-red-200 text-red-600 rounded-xl text-xs font-semibold text-center">
+                  {errorMsg}
+                </div>
+              )}
+
+              {infoMsg && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold text-center">
+                  {infoMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-sm transition disabled:opacity-50 shadow-sm mt-2 cursor-pointer"
+              >
+                {loading ? "Σύνδεση..." : "Είσοδος στο Merchant Portal"}
+              </button>
+            </form>
+          )}
+
+          <div className="p-4 bg-subtle border border-border-theme rounded-2xl text-xs text-text-muted space-y-2 text-center">
+            <p className="font-semibold text-text-main">Είστε επιχείρηση εστίασης και θέλετε να ενταχθείτε;</p>
+            <p className="text-[11px] leading-relaxed">
+              Η εγγραφή νέων καταστημάτων γίνεται αποκλειστικά κατόπιν επικοινωνίας, ελέγχου στοιχείων και ενεργοποίησης μηνιαίας συνδρομής από την ομάδα μας.
+            </p>
+            <Link href="/merchant/apply" className="text-brand font-bold hover:underline">
+              Αίτηση Συνεργασίας →
+            </Link>
+          </div>
+        </div>
+
+        <div className="text-center text-xs text-text-muted">
+          <Link href="/" className="hover:text-text-main transition">
+            ← Επιστροφή στην Αρχική Σελίδα Πελατών
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== FILE: app/api/checkout/route.ts =====
+import { NextResponse } from "next/server";
+import { stripe } from "@/lib/stripe";
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+    const { merchantId, merchantEmail, venueName, monthlyPrice = 49 } = body;
+
+    if (!merchantId) {
+      return NextResponse.json(
+        { error: "Λείπει το αναγνωριστικό καταστήματος (merchantId)." },
+        { status: 400 }
+      );
+    }
+
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+
+    // Δημιουργία συνεδρίας Checkout για επαναλαμβανόμενη μηνιαία χρέωση
+    const session = await stripe.checkout.sessions.create({
+      mode: "subscription",
+      customer_email: merchantEmail || undefined,
+      line_items: [
+        {
+          price_data: {
+            currency: "eur",
+            product_data: {
+              name: `Boost Out Business - ${venueName || "Συνδρομή Καταστήματος"}`,
+              description: "Μηνιαία συνδρομή προβολής, κρατήσεων & 1-Tap κονσόλας Boost Out.",
+            },
+            unit_amount: Math.round(monthlyPrice * 100), // σε λεπτά του ευρώ (49€ = 4900)
+            recurring: {
+              interval: "month",
+            },
+          },
+          quantity: 1,
+        },
+      ],
+      metadata: {
+        merchantId,
+        venueName: venueName || "",
+      },
+      subscription_data: {
+        metadata: {
+          merchantId,
+          venueName: venueName || "",
+        },
+      },
+      success_url: `${appUrl}/merchant?subscription=success&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${appUrl}/merchant?subscription=cancelled`,
+    });
+
+    return NextResponse.json({ url: session.url });
+  } catch (error: unknown) {
+    console.error("Stripe Checkout Error:", error);
+    const msg = error instanceof Error ? error.message : "Σφάλμα δημιουργίας πληρωμής.";
+    return NextResponse.json({ error: msg }, { status: 500 });
+  }
+}
+
+===== FILE: app/api/checkout/consumer/route.ts =====
+import { NextResponse } from "next/server";
+import Stripe from "stripe";
+
+export async function POST(req: Request) {
+  try {
+    const secretKey = process.env.STRIPE_SECRET_KEY;
+    if (!secretKey) {
+      return NextResponse.json(
+        { error: "Stripe secret key is not configured." },
+        { status: 500 }
+      );
+    }
+
+    const { userId, userEmail } = await req.json();
+    if (!userId || !userEmail) {
+      return NextResponse.json(
+        { error: "Missing userId or userEmail." },
+        { status: 400 }
+      );
+    }
+
+    const stripe = new Stripe(secretKey);
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(
+      /\/$/,
+      ""
+    );
+
+    const session = await stripe.checkout.sessions.create({
+      mode: "subscription",
+      customer_email: userEmail,
+      subscription_data: {
+        metadata: {
+          userId,
+          type: "consumer_unlimited",
+        },
+      },
+      line_items: [
+        {
+          price_data: {
+            currency: "eur",
+            product_data: {
+              name: "Boost Out Unlimited (Καταναλωτής)",
+              description: "Απεριόριστα εισιτήρια & QR codes κάθε μήνα χωρίς όριο.",
+            },
+            unit_amount: 300, // €3,00 σε cents
+            recurring: {
+              interval: "month",
+            },
+          },
+          quantity: 1,
+        },
+      ],
+      metadata: {
+        type: "consumer_unlimited",
+        userId,
+      },
+      success_url: `${appUrl}/account?upgraded=true`,
+      cancel_url: `${appUrl}/account?canceled=true`,
+    });
+
+    return NextResponse.json({ url: session.url });
+  } catch (err) {
+    console.error("Consumer Stripe Checkout error:", err);
+    return NextResponse.json(
+      { error: "Αποτυχία εκκίνησης πληρωμής Stripe." },
+      { status: 500 }
+    );
+  }
+}
+
+===== FILE: app/page.tsx =====
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { BoostOutLogo } from "@/components/BoostOutLogo";
+
+type StepRole = "all" | "merchant" | "consumer";
+
+const STEPS = [
+  { num: 1, role: "merchant", title: "Διαθέσιμα τραπέζια", desc: "Το εστιατόριο, καφέ ή μπαρ διαπιστώνει κενή δυναμικότητα σε συγκεκριμένες ώρες της ημέρας." },
+  { num: 2, role: "merchant", title: "Ενεργοποίηση προσφοράς", desc: "Δημιουργεί προσωρινή έκπτωση (π.χ. -30%), ορίζει διαθέσιμα τραπέζια και χρονικό παράθυρο με 2 κλικ." },
+  { num: 3, role: "consumer", title: "Ανακάλυψη κοντά του", desc: "Βλέπει live pins (-20%, -30%, -40%) σε Map View ή List View σε ακτίνα 1km–15km." },
+  { num: 4, role: "consumer", title: "Δέσμευση Deal", desc: "Anonymous Deal Reservation: επιλέγει μόνο αριθμό ατόμων & ώρα άφιξης, χωρίς ονοματεπώνυμο ή τηλέφωνο." },
+  { num: 5, role: "merchant", title: "Άμεση ενημέρωση", desc: "Το κατάστημα λαμβάνει ειδοποίηση για το νέο deal και ενημερώνεται αυτόματα η χωρητικότητα." },
+  { num: 6, role: "consumer", title: "Προσέλευση στον χώρο", desc: "Ο χρήστης επισκέπτεται το κατάστημα εντός του επιλεγμένου χρονικού παραθύρου." },
+  { num: 7, role: "consumer", title: "Επίδειξη QR & Κωδικού", desc: "Επιδεικνύει τον QR κωδικό καθώς και τον μοναδικό 6-ψήφιο κωδικό που εκδόθηκε." },
+  { num: 8, role: "merchant", title: "Επιβεβαίωση & Έκπτωση", desc: "Το κατάστημα επιβεβαιώνει άμεσα μέσω QR ή κωδικού και εφαρμόζει την έκπτωση στον λογαριασμό.", highlight: true },
+] as const;
+
+export default function BoostOutLandingPage() {
+  const [mockupCode, setMockupCode] = useState("583214");
+  const [stepFilter, setStepFilter] = useState<StepRole>("all");
+  const [pricingTab, setPricingTab] = useState<"consumer" | "merchant">("consumer");
+
+  // Υπολογιστής Εξοικονόμησης
+  const [billAmount, setBillAmount] = useState(60);
+  const [discountPercent, setDiscountPercent] = useState(30);
+
+  const savedAmount = billAmount * (discountPercent / 100);
+  const finalAmount = billAmount - savedAmount;
+  const formatEuro = (val: number) => `€${val.toFixed(2).replace(".", ",")}`;
+
+  const regenerateCode = () => {
+    setMockupCode(String(Math.floor(100000 + Math.random() * 900000)));
+  };
+
+  return (
+    <div className="min-h-screen bg-[#09090B] text-white antialiased selection:bg-orange-500 selection:text-white">
+      {/* HEADER */}
+      <header className="sticky top-0 z-50 bg-[#09090B]/95 backdrop-blur-md border-b border-zinc-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
+          <Link href="/">
+            <BoostOutLogo />
+          </Link>
+
+          <nav className="hidden lg:flex items-center space-x-8 text-sm font-medium text-zinc-300">
+            <a href="#how-it-works" className="hover:text-orange-500 transition">Πώς λειτουργεί</a>
+            <a href="#pricing" className="hover:text-orange-500 transition">Τιμολόγηση</a>
+            <a href="#simulator" className="hover:text-orange-500 transition">Υπολογιστής</a>
+          </nav>
+
+          <div className="flex items-center gap-2.5">
+            <Link
+              href="/login"
+              className="px-4 py-2 text-xs sm:text-sm font-semibold text-zinc-200 hover:text-white bg-zinc-900 border border-zinc-800 rounded-xl transition"
+            >
+              Σύνδεση
+            </Link>
+            <Link
+              href="/explore"
+              className="px-4 py-2 text-xs sm:text-sm font-bold text-white bg-orange-500 hover:bg-orange-600 rounded-xl shadow-lg shadow-orange-500/20 transition"
+            >
+              Δες Προσφορές →
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      {/* HERO SECTION */}
+      <section className="relative py-20 lg:py-28 border-b border-zinc-800 overflow-hidden">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+          <div className="lg:col-span-7 text-center lg:text-left">
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-zinc-900 border border-orange-500/40 text-orange-400 text-xs font-semibold mb-6">
+              <span className="w-2 h-2 rounded-full bg-orange-500 animate-ping" />
+              <span>Eat · Drink · Save • Off-Peak Discounts</span>
+            </div>
+
+            <h1 className="font-black text-4xl sm:text-5xl lg:text-[54px] leading-[1.12] tracking-tight mb-6">
+              Δυναμικές εκπτώσεις σε{" "}
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-orange-500 to-orange-300">
+                πραγματικό χρόνο
+              </span>{" "}
+              για εστιατόρια, καφέ &amp; μπαρ.
+            </h1>
+
+            <p className="text-base sm:text-lg text-zinc-300 leading-relaxed mb-8 max-w-2xl mx-auto lg:mx-0">
+              Το <strong className="text-white">Boost Out</strong> συνδέει άμεσα καταστήματα που διαθέτουν κενά τραπέζια συγκεκριμένες ώρες με καταναλωτές κοντά τους, προσφέροντας ανώνυμες, στιγμιαίες εκπτώσεις με QR κωδικό &amp; μοναδικό κωδικό.
+            </p>
+
+            <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 mb-8">
+              <Link
+                href="/explore"
+                className="w-full sm:w-auto px-7 py-4 text-sm sm:text-base font-bold text-white bg-orange-500 hover:bg-orange-600 rounded-2xl shadow-lg shadow-orange-500/25 transition text-center"
+              >
+                🍽️ Για Καταναλωτές (Δες Live Deals)
+              </Link>
+              <Link
+                href="/merchant/apply"
+                className="w-full sm:w-auto px-7 py-4 text-sm sm:text-base font-bold text-white bg-zinc-900 hover:bg-zinc-800 border-2 border-orange-500/40 rounded-2xl transition text-center"
+              >
+                🏪 Για Επιχειρήσεις (6 Μήνες Δωρεάν)
+              </Link>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 text-xs sm:text-sm text-zinc-400 font-medium">
+              <span>🛡️ 100% Ανώνυμη Δέσμευση</span>
+              <span>📱 QR + Μοναδικός Κωδικός</span>
+              <span>⚡ Άμεση Επιβεβαίωση</span>
+            </div>
+          </div>
+
+          {/* LIVE PHONE MOCKUP */}
+          <div className="lg:col-span-5 flex justify-center">
+            <div className="w-full max-w-[330px] bg-zinc-900 rounded-[40px] p-3.5 border-2 border-orange-500/40 shadow-2xl">
+              <div className="bg-[#111114] rounded-[30px] overflow-hidden border border-zinc-800">
+                <div className="bg-[#09090B] px-5 py-4 border-b border-zinc-800 flex items-center justify-between">
+                  <span className="text-xs font-bold">
+                    Boost <span className="text-orange-500">Out</span> • Αθήνα
+                  </span>
+                  <span className="px-2 py-0.5 text-[10px] font-bold uppercase bg-orange-500 text-white rounded-full">
+                    Live Deal
+                  </span>
+                </div>
+
+                <div className="p-4 space-y-3">
+                  <div className="relative h-28 rounded-2xl overflow-hidden bg-zinc-800 flex items-end p-3 border border-zinc-700">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=600&q=80"
+                      alt="Venue preview"
+                      className="absolute inset-0 w-full h-full object-cover opacity-70"
+                    />
+                    <span className="relative z-10 px-2.5 py-1 bg-orange-500 text-white font-black text-xs rounded-lg">
+                      -30% ΣΤΟΝ ΛΟΓΑΡΙΑΣΜΟ
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <h3 className="font-bold text-base">Restaurant X</h3>
+                      <p className="text-[11px] text-zinc-400">Mediterranean • 1,2 km • 19:00–21:00</p>
+                    </div>
+                    <span className="text-[11px] font-semibold text-orange-400 bg-orange-500/15 border border-orange-500/30 px-2.5 py-1 rounded-full">
+                      2 άτομα
+                    </span>
+                  </div>
+
+                  <div className="bg-[#09090B] border border-zinc-800 rounded-2xl p-3.5 text-center space-y-3">
+                    <div className="text-[10px] uppercase tracking-widest text-orange-500 font-bold">
+                      Κωδικός Επιβεβαίωσης
+                    </div>
+                    <div className="font-mono font-black text-3xl tracking-[0.2em] text-white">
+                      {mockupCode}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={regenerateCode}
+                      className="w-full py-2 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                    >
+                      🔄 Δοκιμή Νέου Κωδικού
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 8 STEPS SECTION */}
+      <section id="how-it-works" className="py-20 bg-[#111114] border-b border-zinc-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-3xl mx-auto mb-10">
+            <span className="inline-block px-3.5 py-1 rounded-full bg-orange-500/15 border border-orange-500/35 text-orange-400 text-xs font-bold uppercase tracking-wider mb-3">
+              Η Ροή του Boost Out
+            </span>
+            <h2 className="font-black text-3xl sm:text-4xl mb-4">
+              Από το διαθέσιμο τραπέζι στην έκπτωση — σε 8 βήματα
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap justify-center gap-2 mb-10">
+            {(
+              [
+                { id: "all", label: "Όλη η Ροή (8 Βήματα)" },
+                { id: "merchant", label: "🏪 Πλευρά Επιχείρησης" },
+                { id: "consumer", label: "👤 Πλευρά Καταναλωτή" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStepFilter(tab.id)}
+                className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                  stepFilter === tab.id
+                    ? "bg-orange-500 text-white shadow-lg shadow-orange-500/20"
+                    : "bg-zinc-900 text-zinc-300 border border-zinc-800 hover:border-orange-500/50"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {STEPS.map((s) => {
+              const dimmed = stepFilter !== "all" && s.role !== stepFilter;
+              const isHighlight = "highlight" in s && s.highlight;
+              return (
+                <div
+                  key={s.num}
+                  className={`rounded-3xl p-6 border transition-all duration-300 ${
+                    dimmed ? "opacity-30 scale-95" : "opacity-100"
+                  } ${
+                    isHighlight
+                      ? "bg-gradient-to-br from-orange-500 to-orange-600 border-orange-400 text-white"
+                      : "bg-zinc-900 border-zinc-800 hover:border-orange-500/50"
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-4">
+                    <span
+                      className={`w-9 h-9 rounded-xl font-black text-sm flex items-center justify-center ${
+                        isHighlight ? "bg-[#09090B] text-white" : "bg-orange-500 text-white"
+                      }`}
+                    >
+                      {s.num}
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${
+                        isHighlight
+                          ? "bg-black/25 text-white"
+                          : s.role === "merchant"
+                          ? "bg-orange-500/15 text-orange-400 border border-orange-500/30"
+                          : "bg-zinc-800 text-zinc-300 border border-zinc-700"
+                      }`}
+                    >
+                      {s.role === "merchant" ? "Κατάστημα" : "Καταναλωτής"}
+                    </span>
+                  </div>
+                  <h3 className="font-bold text-base mb-2">{s.title}</h3>
+                  <p className={`text-xs leading-relaxed ${isHighlight ? "text-white/95" : "text-zinc-400"}`}>
+                    {s.desc}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* PRICING SECTION */}
+      <section id="pricing" className="py-20 bg-[#09090B] border-b border-zinc-800">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-10">
+            <span className="inline-block px-3.5 py-1 rounded-full bg-orange-500/15 border border-orange-500/35 text-orange-400 text-xs font-bold uppercase tracking-wider mb-3">
+              Διαφανής Τιμολόγηση
+            </span>
+            <h2 className="font-black text-3xl sm:text-4xl mb-6">
+              Απλά πακέτα εισιτηρίων &amp; συνδρομών
+            </h2>
+
+            <div className="inline-flex p-1.5 bg-zinc-900 rounded-2xl border border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setPricingTab("consumer")}
+                className={`px-6 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
+                  pricingTab === "consumer" ? "bg-orange-500 text-white" : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                Για Καταναλωτές
+              </button>
+              <button
+                type="button"
+                onClick={() => setPricingTab("merchant")}
+                className={`px-6 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
+                  pricingTab === "merchant" ? "bg-orange-500 text-white" : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                Για Επιχειρήσεις
+              </button>
+            </div>
+          </div>
+
+          {pricingTab === "consumer" ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="bg-zinc-900 rounded-3xl p-7 border border-zinc-800 flex flex-col justify-between">
+                <div>
+                  <span className="inline-block px-3 py-1 rounded-full bg-orange-500/15 text-orange-400 text-xs font-bold mb-3">
+                    Πρώτοι 3 Μήνες
+                  </span>
+                  <h3 className="font-bold text-xl">Απεριόριστα Εισιτήρια</h3>
+                  <div className="text-4xl font-black my-4">ΔΩΡΕΑΝ</div>
+                  <p className="text-xs text-zinc-400 mb-6">
+                    Απεριόριστα εισιτήρια &amp; QR codes για τους πρώτους 3 μήνες από την εγγραφή σου.
+                  </p>
+                </div>
+                <Link
+                  href="/login"
+                  className="w-full py-3 rounded-xl bg-[#09090B] hover:bg-zinc-800 border border-zinc-700 text-center text-xs font-bold transition"
+                >
+                  Δωρεάν Εγγραφή →
+                </Link>
+              </div>
+
+              <div className="bg-zinc-900 rounded-3xl p-7 border border-zinc-800 flex flex-col justify-between">
+                <div>
+                  <span className="inline-block px-3 py-1 rounded-full bg-zinc-800 text-zinc-300 text-xs font-bold mb-3">
+                    Μετά τους 3 Μήνες
+                  </span>
+                  <h3 className="font-bold text-xl">Βασικό Επίπεδο</h3>
+                  <div className="text-4xl font-black my-4">
+                    3 <span className="text-sm font-normal text-zinc-400">εισιτήρια / μήνα</span>
+                  </div>
+                  <p className="text-xs text-zinc-400 mb-6">
+                    Συνεχίζεις δωρεάν με 3 εισιτήρια/QR codes κάθε μήνα και αναβαθμίζεις όποτε θέλεις.
+                  </p>
+                </div>
+                <Link
+                  href="/explore"
+                  className="w-full py-3 rounded-xl bg-[#09090B] hover:bg-zinc-800 border border-zinc-700 text-center text-xs font-bold transition"
+                >
+                  Εξερεύνηση Deals →
+                </Link>
+              </div>
+
+              <div className="bg-gradient-to-br from-orange-500 to-orange-600 rounded-3xl p-7 flex flex-col justify-between shadow-xl shadow-orange-500/20">
+                <div>
+                  <span className="inline-block px-3 py-1 rounded-full bg-black/20 text-white text-xs font-bold mb-3">
+                    Απεριόριστη Πρόσβαση
+                  </span>
+                  <h3 className="font-bold text-xl">Αναβάθμιση Απεριόριστων</h3>
+                  <div className="text-4xl font-black my-4">
+                    €3 <span className="text-sm font-normal text-white/80">/ μήνα</span>
+                  </div>
+                  <p className="text-xs text-white/90 mb-6">
+                    Απεριόριστα εισιτήρια και QR codes χωρίς μηνιαίο όριο. Ακύρωση ανά πάσα στιγμή.
+                  </p>
+                </div>
+                <Link
+                  href="/account"
+                  className="w-full py-3 rounded-xl bg-[#09090B] hover:bg-zinc-900 text-white text-center text-xs font-bold transition"
+                >
+                  Αναβάθμιση από το Προφίλ →
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl mx-auto">
+              <div className="bg-zinc-900 rounded-3xl p-8 border border-zinc-800 flex flex-col justify-between">
+                <div>
+                  <span className="inline-block px-3 py-1 rounded-full bg-orange-500/15 text-orange-400 text-xs font-bold mb-3">
+                    Πρώτοι 6 Μήνες
+                  </span>
+                  <h3 className="font-bold text-2xl">Περίοδος Εκκίνησης</h3>
+                  <div className="text-4xl font-black my-4">ΔΩΡΕΑΝ</div>
+                  <p className="text-xs text-zinc-400 mb-6">
+                    6 μήνες δωρεάν για κάθε κατάστημα ώστε να γεμίσετε τα κενά τραπέζια χωρίς ρίσκο.
+                  </p>
+                </div>
+                <Link
+                  href="/merchant/apply"
+                  className="w-full py-3.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 border border-zinc-700 text-center text-sm font-bold transition"
+                >
+                  Αίτηση Συνεργασίας (6 Μήνες Δωρεάν) →
+                </Link>
+              </div>
+
+              <div className="bg-gradient-to-br from-orange-500 to-orange-600 rounded-3xl p-8 flex flex-col justify-between shadow-xl shadow-orange-500/20">
+                <div>
+                  <span className="inline-block px-3 py-1 rounded-full bg-black/20 text-white text-xs font-bold mb-3">
+                    Μετά τους 6 Μήνες
+                  </span>
+                  <h3 className="font-bold text-2xl">Συνδρομή Καταστήματος</h3>
+                  <div className="text-4xl font-black my-4">
+                    €9,99 <span className="text-sm font-normal text-white/85">/ μήνα (12-μηνο)</span>
+                  </div>
+                  <p className="text-xs text-white/90 mb-6">
+                    Απεριόριστες live προσφορές, αυτόματο Sold Out, QR Scanner και αναλυτικά στατιστικά.
+                  </p>
+                </div>
+                <Link
+                  href="/merchant/apply"
+                  className="w-full py-3.5 rounded-xl bg-[#09090B] hover:bg-zinc-900 text-white text-center text-sm font-bold transition"
+                >
+                  Δήλωση Καταστήματος →
+                </Link>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* SAVINGS SIMULATOR */}
+      <section id="simulator" className="py-20 bg-[#111114]">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="bg-zinc-900 border border-orange-500/40 rounded-[32px] p-8 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-7 space-y-6">
+              <div>
+                <span className="inline-block px-3 py-1 rounded-full bg-orange-500/15 text-orange-400 text-xs font-bold uppercase mb-2">
+                  Διαδραστικός Υπολογιστής
+                </span>
+                <h2 className="font-black text-3xl">Δείτε πόσα κερδίζετε ανά deal</h2>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-sm mb-2">
+                  <span className="text-zinc-300">Συνολικός Λογαριασμός</span>
+                  <span className="font-black text-xl text-white">{formatEuro(billAmount)}</span>
+                </div>
+                <input
+                  type="range"
+                  min={15}
+                  max={200}
+                  step={5}
+                  value={billAmount}
+                  onChange={(e) => setBillAmount(Number(e.target.value))}
+                  className="w-full accent-orange-500 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="text-sm text-zinc-300 mb-2">Ποσοστό Έκπτωσης</div>
+                <div className="grid grid-cols-4 gap-2">
+                  {[20, 30, 40, 50].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setDiscountPercent(d)}
+                      className={`py-2.5 rounded-xl font-bold text-sm border transition cursor-pointer ${
+                        discountPercent === d
+                          ? "bg-orange-500 border-orange-500 text-white"
+                          : "bg-[#09090B] border-zinc-800 text-zinc-300 hover:border-zinc-600"
+                      }`}
+                    >
+                      -{d}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 bg-[#09090B] border border-zinc-800 rounded-3xl p-6 space-y-4">
+              <div className="flex justify-between text-xs border-b border-dashed border-zinc-800 pb-3">
+                <span className="text-orange-400 font-bold">● QR + Κωδικός Ενεργός</span>
+                <span className="font-mono text-zinc-500">#{mockupCode}</span>
+              </div>
+              <div className="space-y-2 text-sm">
+                <div className="flex justify-between text-zinc-400">
+                  <span>Αρχικό Σύνολο:</span>
+                  <span className="text-white font-semibold">{formatEuro(billAmount)}</span>
+                </div>
+                <div className="flex justify-between text-orange-400 font-semibold">
+                  <span>Έκπτωση (-{discountPercent}%):</span>
+                  <span>-{formatEuro(savedAmount)}</span>
+                </div>
+              </div>
+              <div className="bg-zinc-900 border border-orange-500/40 rounded-2xl p-4 flex justify-between items-center">
+                <span className="font-bold text-zinc-200">Τελικό Ποσό:</span>
+                <span className="font-black text-3xl text-orange-500">{formatEuro(finalAmount)}</span>
+              </div>
+              <p className="text-center text-xs text-zinc-400">
+                Εξοικονομείτε <strong className="text-orange-400">{formatEuro(savedAmount)}</strong> σε 1 επίσκεψη!
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer className="bg-[#09090B] border-t border-zinc-800 py-8 text-center text-xs text-zinc-500">
+        © 2026 Boost Out • Eat · Drink · Save — Off-Peak Discounts
+      </footer>
+    </div>
+  );
+}

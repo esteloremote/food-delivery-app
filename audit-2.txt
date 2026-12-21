@@ -1,0 +1,2475 @@
+﻿===== FILE: app/merchant/profile/page.tsx =====
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { onAuthStateChanged, User } from "firebase/auth";
+import {
+  collection,
+  doc,
+  onSnapshot,
+  getDoc,
+  getDocs,
+  setDoc,
+  query,
+  where,
+  serverTimestamp,
+} from "firebase/firestore";
+import { auth, db } from "@/lib/firebase";
+
+interface VenueItem {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export default function MerchantProfilePage() {
+  const router = useRouter();
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [isAuthorizedMerchant, setIsAuthorizedMerchant] = useState(false);
+
+  const [existingVenues, setExistingVenues] = useState<VenueItem[]>([]);
+  const [selectedVenueId, setSelectedVenueId] = useState<string>("");
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [geocoding, setGeocoding] = useState(false);
+  const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  const [formData, setFormData] = useState({
+    name: "",
+    slug: "",
+    category: "",
+    area: "",
+    address: "",
+    phone: "",
+    hours: "13:00 - 00:30 καθημερινά",
+    description: "",
+    image: "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80",
+    lat: 37.9753,
+    lng: 23.7361,
+    highlights: "",
+  });
+
+  const loadVenueDetails = useCallback(async (venueId: string) => {
+    if (!venueId) return;
+    setLoading(true);
+    try {
+      const docRef = doc(db, "venues", venueId);
+      const docSnap = await getDoc(docRef);
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        setFormData({
+          name: data.name || "",
+          slug: data.slug || docSnap.id,
+          category: data.category || "",
+          area: data.area || "",
+          address: data.address || "",
+          phone: data.phone || "",
+          hours: data.hours || "13:00 - 00:30 καθημερινά",
+          description: data.description || "",
+          image:
+            data.image ||
+            "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80",
+          lat: data.lat ?? 37.9753,
+          lng: data.lng ?? 23.7361,
+          highlights: (data.highlights || []).join(", "),
+        });
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setIsAuthorizedMerchant(false);
+        setAuthLoading(false);
+        router.push("/login");
+        return;
+      }
+
+      try {
+        const mSnap = await getDoc(doc(db, "merchants", user.uid));
+        const qEmail = query(
+          collection(db, "merchants"),
+          where("email", "==", user.email?.toLowerCase() || "")
+        );
+        const emailSnap = await getDocs(qEmail);
+
+        if (!mSnap.exists() && emailSnap.empty) {
+          setIsAuthorizedMerchant(false);
+          setAuthLoading(false);
+          return;
+        }
+
+        setCurrentUser(user);
+        setIsAuthorizedMerchant(true);
+      } catch (err) {
+        console.error(err);
+        setIsAuthorizedMerchant(false);
+      } finally {
+        setAuthLoading(false);
+      }
+    });
+    return () => unsub();
+  }, [router]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const q = query(
+      collection(db, "venues"),
+      where("ownerEmail", "==", currentUser.email?.toLowerCase() || "")
+    );
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const list: VenueItem[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data();
+        list.push({
+          id: d.id,
+          name: data.name || d.id,
+          slug: data.slug || d.id,
+        });
+      });
+      setExistingVenues(list);
+
+      if (list.length > 0) {
+        const savedId =
+          typeof window !== "undefined"
+            ? localStorage.getItem("Boost Out_merchant_venueId")
+            : null;
+        const targetId = list.find((v) => v.id === savedId)?.id || list[0].id;
+        setSelectedVenueId(targetId);
+        loadVenueDetails(targetId);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [currentUser, loadVenueDetails]);
+
+  const handleSelectVenue = (venueId: string) => {
+    setSelectedVenueId(venueId);
+    setMessage(null);
+    loadVenueDetails(venueId);
+  };
+
+  const handleGeocodeAddress = async () => {
+    if (!formData.address.trim()) {
+      alert("Παρακαλώ συμπληρώστε πρώτα τη διεύθυνση του καταστήματος.");
+      return;
+    }
+
+    const queryStr = `${formData.address}, ${formData.area || "Αθήνα"}, Greece`.trim();
+    setGeocoding(true);
+
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(queryStr)}`
+      );
+      const data = await res.json();
+      if (data && data.length > 0) {
+        const newLat = parseFloat(data[0].lat);
+        const newLng = parseFloat(data[0].lon);
+        setFormData((prev) => ({
+          ...prev,
+          lat: Number(newLat.toFixed(5)),
+          lng: Number(newLng.toFixed(5)),
+        }));
+        alert(
+          `Βρέθηκε η τοποθεσία!\nΠλάτος (Lat): ${newLat.toFixed(5)}, Μήκος (Lng): ${newLng.toFixed(5)}`
+        );
+      } else {
+        alert("Δεν βρέθηκαν ακριβείς συντεταγμένες για τη διεύθυνση αυτή.");
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Σφάλμα επικοινωνίας κατά την αναζήτηση της διεύθυνσης.");
+    } finally {
+      setGeocoding(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser || !selectedVenueId) return;
+
+    setSaving(true);
+    setMessage(null);
+
+    const highlightsArray = formData.highlights
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+
+    const latNum = parseFloat(String(formData.lat)) || 37.9753;
+    const lngNum = parseFloat(String(formData.lng)) || 23.7361;
+
+    try {
+      await setDoc(
+        doc(db, "venues", selectedVenueId),
+        {
+          name: formData.name.trim(),
+          category: formData.category.trim(),
+          area: formData.area.trim(),
+          address: formData.address.trim(),
+          phone: formData.phone.trim(),
+          hours: formData.hours.trim(),
+          description: formData.description.trim(),
+          image: formData.image.trim(),
+          lat: latNum,
+          lng: lngNum,
+          highlights: highlightsArray,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      setMessage({
+        type: "success",
+        text: "✓ Τα στοιχεία του καταστήματος αποθηκεύτηκαν επιτυχώς!",
+      });
+    } catch (err) {
+      console.error(err);
+      setMessage({ type: "error", text: "Παρουσιάστηκε σφάλμα κατά την αποθήκευση." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-surface text-text-muted flex items-center justify-center text-sm">
+        Έλεγχος διαπιστευτηρίων...
+      </div>
+    );
+  }
+
+  if (!isAuthorizedMerchant) {
+    return (
+      <div className="min-h-screen bg-surface text-text-main flex flex-col items-center justify-center p-6 space-y-4">
+        <div className="w-16 h-16 bg-red-100 text-red-600 rounded-3xl flex items-center justify-center text-2xl font-bold">
+          🚫
+        </div>
+        <h1 className="text-xl font-black">Μη Εξουσιοδοτημένη Πρόσβαση</h1>
+        <Link
+          href="/login"
+          className="px-4 py-2 bg-brand text-white rounded-xl text-xs font-bold shadow-sm"
+        >
+          Σύνδεση Συνεργάτη →
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-surface text-text-main p-6 flex flex-col items-center">
+      <header className="w-full max-w-2xl flex justify-between items-center pb-6 border-b border-border-theme mb-8">
+        <div>
+          <span className="text-xs font-bold uppercase tracking-widest text-brand-text">
+            Merchant Studio
+          </span>
+          <h1 className="text-2xl font-black text-text-main">Στοιχεία Καταστήματος & Μενού</h1>
+          <p className="text-xs text-text-muted mt-1">
+            Συνδεδεμένος ως: <strong className="text-text-main">{currentUser?.email}</strong>
+          </p>
+        </div>
+        <Link
+          href="/merchant"
+          className="text-xs bg-card hover:bg-subtle px-3.5 py-2 rounded-xl transition text-text-main border border-border-theme shadow-sm"
+        >
+          ← Merchant Portal
+        </Link>
+      </header>
+
+      <main className="w-full max-w-2xl bg-card border border-border-theme p-6 md:p-8 rounded-3xl shadow-sm space-y-6">
+        <div className="bg-subtle p-4 rounded-2xl border border-border-theme space-y-2">
+          <div className="flex justify-between items-center">
+            <label className="block text-xs font-semibold text-text-muted uppercase tracking-wider">
+              Επιλεγμένο Κατάστημα
+            </label>
+            <span className="text-[11px] text-text-muted">
+              Για προσθήκη νέου υποκαταστήματος επικοινωνήστε με το Admin
+            </span>
+          </div>
+          <select
+            value={selectedVenueId}
+            onChange={(e) => handleSelectVenue(e.target.value)}
+            className="w-full bg-card border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-brand-text font-bold focus:outline-none focus:border-brand cursor-pointer shadow-sm"
+          >
+            {existingVenues.map((v) => (
+              <option key={v.id} value={v.id}>
+                📍 {v.name} (/{v.slug})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {loading ? (
+          <div className="text-center py-12 text-text-muted text-sm">Φόρτωση στοιχείων...</div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Όνομα Καταστήματος *</label>
+                <input
+                  required
+                  type="text"
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-text-muted mb-1">URL ID (Slug - Κλειδωμένο)</label>
+                <input
+                  disabled
+                  type="text"
+                  value={formData.slug}
+                  className="w-full bg-subtle/60 border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-muted font-mono cursor-not-allowed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Κατηγορία / Κουζίνα *</label>
+                <input
+                  required
+                  type="text"
+                  value={formData.category}
+                  onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Περιοχή *</label>
+                <input
+                  required
+                  type="text"
+                  value={formData.area}
+                  onChange={(e) => setFormData({ ...formData, area: e.target.value })}
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-text-muted mb-1">
+                Ακριβής Διεύθυνση (Οδός, Αριθμός, ΤΚ) *
+              </label>
+              <input
+                required
+                type="text"
+                value={formData.address}
+                onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Τηλέφωνο Επικοινωνίας *</label>
+                <input
+                  required
+                  type="text"
+                  value={formData.phone}
+                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-text-muted mb-1">Ωράριο Λειτουργίας *</label>
+                <input
+                  required
+                  type="text"
+                  value={formData.hours}
+                  onChange={(e) => setFormData({ ...formData, hours: e.target.value })}
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-text-muted mb-1">URL Φωτογραφίας Καταστήματος *</label>
+              <input
+                required
+                type="url"
+                value={formData.image}
+                onChange={(e) => setFormData({ ...formData, image: e.target.value })}
+                className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-text-muted mb-1">Περιγραφή Καταστήματος</label>
+              <textarea
+                rows={3}
+                value={formData.description}
+                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-text-muted mb-1">
+                Highlights / Signature Πιάτα (χωρισμένα με κόμμα)
+              </label>
+              <input
+                type="text"
+                value={formData.highlights}
+                onChange={(e) => setFormData({ ...formData, highlights: e.target.value })}
+                className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+              />
+            </div>
+
+            <div className="bg-subtle p-4 rounded-2xl border border-border-theme space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-brand-text block">
+                  📍 Συντεταγμένες για τον Χάρτη Πελάτη
+                </span>
+                <button
+                  type="button"
+                  onClick={handleGeocodeAddress}
+                  disabled={geocoding}
+                  className="text-[11px] bg-card hover:bg-subtle text-brand-text font-bold px-3 py-1.5 rounded-lg border border-border-theme transition disabled:opacity-50 self-start sm:self-auto cursor-pointer shadow-sm"
+                >
+                  {geocoding ? "Αναζήτηση..." : "🔍 Αυτόματος Εντοπισμός από Διεύθυνση"}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[11px] text-text-muted mb-1">Πλάτος (Lat)</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={formData.lat}
+                    onChange={(e) =>
+                      setFormData({ ...formData, lat: parseFloat(e.target.value) || 0 })
+                    }
+                    className="w-full bg-card border border-border-theme rounded-xl px-3 py-2 text-xs text-text-main focus:outline-none focus:border-brand"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-text-muted mb-1">Μήκος (Lng)</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={formData.lng}
+                    onChange={(e) =>
+                      setFormData({ ...formData, lng: parseFloat(e.target.value) || 0 })
+                    }
+                    className="w-full bg-card border border-border-theme rounded-xl px-3 py-2 text-xs text-text-main focus:outline-none focus:border-brand"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {message && (
+              <div
+                className={`p-3 rounded-xl text-xs font-semibold text-center ${
+                  message.type === "success"
+                    ? "bg-emerald-50 border border-emerald-200 text-emerald-800"
+                    : "bg-red-50 border border-red-200 text-red-600"
+                }`}
+              >
+                {message.text}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full py-3.5 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-sm transition disabled:opacity-50 shadow-sm cursor-pointer"
+            >
+              {saving ? "Αποθήκευση..." : "Αποθήκευση Προφίλ & Μενού"}
+            </button>
+          </form>
+        )}
+      </main>
+    </div>
+  );
+}
+
+===== FILE: app/merchant/scan/page.tsx =====
+"use client";
+
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { Scanner } from "@yudiel/react-qr-scanner";
+import { onAuthStateChanged, User } from "firebase/auth";
+import {
+  collection,
+  query,
+  where,
+  getDocs,
+  getDoc,
+  updateDoc,
+  doc,
+  setDoc,
+  serverTimestamp,
+} from "firebase/firestore";
+import { auth, db } from "@/lib/firebase";
+
+export default function MerchantScanPage() {
+  const router = useRouter();
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [isAuthorizedMerchant, setIsAuthorizedMerchant] = useState(false);
+  const [ownedVenueNames, setOwnedVenueNames] = useState<string[]>([]);
+
+  const [ticketInput, setTicketInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [scanResult, setScanResult] = useState<{
+    success: boolean;
+    message: string;
+    ticketCode?: string;
+    venueName?: string;
+    partySize?: number;
+    discount?: string;
+    timeWindow?: string;
+  } | null>(null);
+
+  const [activeTab, setActiveTab] = useState<"camera" | "manual">("camera");
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setIsAuthorizedMerchant(false);
+        setAuthLoading(false);
+        router.push("/login");
+        return;
+      }
+
+      try {
+        const mSnap = await getDoc(doc(db, "merchants", user.uid));
+        const qEmail = query(
+          collection(db, "merchants"),
+          where("email", "==", user.email?.toLowerCase() || "")
+        );
+        const emailSnap = await getDocs(qEmail);
+
+        if (!mSnap.exists() && emailSnap.empty) {
+          setIsAuthorizedMerchant(false);
+          setAuthLoading(false);
+          return;
+        }
+
+        setCurrentUser(user);
+        setIsAuthorizedMerchant(true);
+
+        // Φόρτωση των ονομάτων καταστημάτων που ανήκουν στον συγκεκριμένο εστιάτορα
+        const qVenues = query(
+          collection(db, "venues"),
+          where("ownerEmail", "==", user.email?.toLowerCase() || "")
+        );
+        const vSnap = await getDocs(qVenues);
+        const names: string[] = [];
+        vSnap.forEach((d) => {
+          if (d.data().name) names.push(d.data().name);
+        });
+        setOwnedVenueNames(names);
+      } catch (err) {
+        console.error(err);
+        setIsAuthorizedMerchant(false);
+      } finally {
+        setAuthLoading(false);
+      }
+    });
+
+    return () => unsub();
+  }, [router]);
+
+  const verifyTicket = async (rawCode: string) => {
+    let cleanCode = rawCode.trim();
+    if (cleanCode.startsWith("Boost Out:")) {
+      cleanCode = cleanCode.replace("Boost Out:", "").split("|")[0];
+    }
+
+    if (!cleanCode) return;
+    setLoading(true);
+    setScanResult(null);
+
+    try {
+      const q = query(
+        collection(db, "bookings"),
+        where("ticketCode", "==", cleanCode)
+      );
+      const snapshot = await getDocs(q);
+
+      if (snapshot.empty) {
+        setScanResult({
+          success: false,
+          message: `Δεν βρέθηκε εισιτήριο με τον κωδικό: ${cleanCode}`,
+        });
+        return;
+      }
+
+      const bookingDoc = snapshot.docs[0];
+      const data = bookingDoc.data();
+
+      // Έλεγχος ότι το εισιτήριο ανήκει σε κατάστημα του συνδεδεμένου εστιάτορα
+      if (
+        ownedVenueNames.length > 0 &&
+        !ownedVenueNames.includes(data.venueName)
+      ) {
+        setScanResult({
+          success: false,
+          message: `Αυτό το εισιτήριο ανήκει σε άλλο κατάστημα (${data.venueName})!`,
+        });
+        return;
+      }
+
+      if (data.status === "used" || data.status === "checked_in") {
+        setScanResult({
+          success: false,
+          message: `Το εισιτήριο ${cleanCode} έχει ΗΔΗ εξαργυρωθεί!`,
+          ticketCode: cleanCode,
+          venueName: data.venueName,
+          partySize: data.partySize,
+        });
+        return;
+      }
+
+      await updateDoc(doc(db, "bookings", bookingDoc.id), {
+        status: "checked_in",
+        checkedInAt: serverTimestamp(),
+        checkedInBy: currentUser?.email || "",
+      });
+
+      // 🔴 ΝΕΟ: Ενημέρωση VIP Streak Πελάτη (+1)
+      if (data.customerId && data.customerId !== "guest") {
+        const userRef = doc(db, "users", data.customerId);
+        const userSnap = await getDoc(userRef);
+        let newStreak = 1; // Αν δεν έχει ξαναπάει κάπου, ξεκινάει με 1
+        if (userSnap.exists()) {
+          newStreak = Math.min((userSnap.data().streak || 0) + 1, 3); // Max 3 καφεδάκια!
+        }
+        await setDoc(userRef, { streak: newStreak }, { merge: true });
+      }
+
+      setScanResult({
+        success: true,
+        message: `Επιτυχές Check-in! Τραπέζι για ${data.partySize} άτομα (${data.discount}).`,
+        ticketCode: cleanCode,
+        venueName: data.venueName,
+        partySize: data.partySize,
+        discount: data.discount,
+        timeWindow: data.timeWindow,
+      });
+
+      setTicketInput("");
+    } catch (err) {
+      console.error(err);
+      setScanResult({
+        success: false,
+        message: "Σφάλμα επικοινωνίας με τη βάση δεδομένων.",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-surface text-text-muted flex items-center justify-center text-sm">
+        Έλεγχος πρόσβασης Scanner...
+      </div>
+    );
+  }
+
+  if (!isAuthorizedMerchant) {
+    return (
+      <div className="min-h-screen bg-surface text-text-main flex flex-col items-center justify-center p-6 space-y-4">
+        <div className="w-16 h-16 bg-red-100 text-red-600 rounded-3xl flex items-center justify-center text-2xl font-bold">
+          🚫
+        </div>
+        <h1 className="text-xl font-black">Μη Εξουσιοδοτημένη Πρόσβαση</h1>
+        <p className="text-xs text-text-muted text-center max-w-sm">
+          Ο QR Scanner προορίζεται αποκλειστικά για εξουσιοδοτημένους συνεργάτες εστίασης.
+        </p>
+        <Link
+          href="/login"
+          className="px-4 py-2 bg-brand text-white rounded-xl text-xs font-bold shadow-sm"
+        >
+          Σύνδεση Συνεργάτη →
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-surface text-text-main p-6 flex flex-col items-center">
+      <header className="w-full max-w-md flex justify-between items-center pb-6 border-b border-border-theme mb-6">
+        <div>
+          <span className="text-xs font-bold uppercase tracking-widest text-brand-text">
+            Check-In Scanner
+          </span>
+          <h1 className="text-2xl font-black text-text-main">Έλεγχος Εισιτηρίου</h1>
+        </div>
+        <Link
+          href="/merchant"
+          className="text-xs bg-card hover:bg-subtle px-3.5 py-2 rounded-xl transition text-text-main border border-border-theme shadow-sm font-medium"
+        >
+          ← Dashboard
+        </Link>
+      </header>
+
+      <main className="w-full max-w-md space-y-6">
+        <div className="grid grid-cols-2 p-1 bg-subtle rounded-xl text-xs font-bold border border-border-theme">
+          <button
+            type="button"
+            onClick={() => setActiveTab("camera")}
+            className={`py-2 rounded-lg transition cursor-pointer ${
+              activeTab === "camera"
+                ? "bg-card text-brand-text shadow-sm"
+                : "text-text-muted hover:text-text-main"
+            }`}
+          >
+            📷 Κάμερα QR
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("manual")}
+            className={`py-2 rounded-lg transition cursor-pointer ${
+              activeTab === "manual"
+                ? "bg-card text-brand-text shadow-sm"
+                : "text-text-muted hover:text-text-main"
+            }`}
+          >
+            ⌨️ Πληκτρολόγηση
+          </button>
+        </div>
+
+        {activeTab === "camera" ? (
+          <div className="bg-card border border-border-theme p-4 rounded-3xl overflow-hidden shadow-sm flex flex-col items-center">
+            <div className="w-full aspect-square max-w-[280px] rounded-2xl overflow-hidden border-2 border-brand relative">
+              <Scanner
+                onScan={(result: { rawValue: string }[]) => {
+                  if (result && result.length > 0 && !loading) {
+                    verifyTicket(result[0].rawValue);
+                  }
+                }}
+              />
+            </div>
+            <p className="text-xs text-text-muted mt-3 text-center">
+              Στρέψτε την κάμερα στο QR code του πελάτη.
+            </p>
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              verifyTicket(ticketInput);
+            }}
+            className="bg-card border border-border-theme p-6 rounded-3xl shadow-sm space-y-4"
+          >
+            <div>
+              <label className="block text-xs font-semibold text-text-muted mb-1">
+                Κωδικός Ticket (π.χ. KAF-4821)
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="π.χ. KAF-4821"
+                value={ticketInput}
+                onChange={(e) => setTicketInput(e.target.value.toUpperCase())}
+                className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-3 text-base text-text-main font-mono focus:outline-none focus:border-brand tracking-wider text-center"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || !ticketInput.trim()}
+              className="w-full py-3 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-sm transition disabled:opacity-50 shadow-sm cursor-pointer"
+            >
+              {loading ? "Έλεγχος..." : "Εξαργύρωση Εισιτηρίου"}
+            </button>
+          </form>
+        )}
+
+        {scanResult && (
+          <div
+            className={`p-6 rounded-3xl border shadow-sm space-y-2 text-center transition ${
+              scanResult.success
+                ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                : "bg-red-50 border-red-300 text-red-900"
+            }`}
+          >
+            <div className="text-3xl">{scanResult.success ? "🎉" : "⚠️"}</div>
+            <h3 className="font-bold text-base">{scanResult.message}</h3>
+
+            {scanResult.ticketCode && (
+              <div className="pt-2 border-t border-border-theme text-xs text-text-muted space-y-1">
+                <div>
+                  Κωδικός:{" "}
+                  <strong className="font-mono text-text-main">{scanResult.ticketCode}</strong>
+                </div>
+                {scanResult.partySize && (
+                  <div>
+                    Άτομα: <strong className="text-text-main">{scanResult.partySize}</strong> | Ώρα:{" "}
+                    <strong className="text-text-main">{scanResult.timeWindow}</strong>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+===== FILE: app/merchant/apply/page.tsx =====
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { collection, addDoc, serverTimestamp } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { PLAN_LIST, SUBSCRIPTION_PLANS, SubscriptionPlanId } from "@/lib/plans";
+import { BoostOutLogo } from "@/components/BoostOutLogo";
+
+const CATEGORIES = [
+  "Ελληνική Ταβέρνα",
+  "Εστιατόριο / Bistro",
+  "Καφέ / Brunch",
+  "Cocktail Bar / Wine Bar",
+  "Street Food / Burger",
+  "Ιταλικό / Pizza",
+  "Ασιατικό / Sushi",
+  "Άλλο",
+];
+
+export default function MerchantApplyPage() {
+  const [companyName, setCompanyName] = useState("");
+  const [vatNumber, setVatNumber] = useState("");
+  const [taxOffice, setTaxOffice] = useState("");
+  const [contactName, setContactName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+
+  const [venueName, setVenueName] = useState("");
+  const [venueArea, setVenueArea] = useState("");
+  const [venueAddress, setVenueAddress] = useState("");
+  const [venueCategory, setVenueCategory] = useState(CATEGORIES[0]);
+  const [notes, setNotes] = useState("");
+
+  const [selectedPlan, setSelectedPlan] =
+    useState<SubscriptionPlanId>("launch_free_6m");
+
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedRef, setSubmittedRef] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSubmitting(true);
+
+    const plan = SUBSCRIPTION_PLANS[selectedPlan];
+    const cleanEmail = email.trim().toLowerCase();
+    const paymentReference = `BO-${new Date().getFullYear()}-${Math.floor(
+      1000 + Math.random() * 9000
+    )}`;
+
+    try {
+      await addDoc(collection(db, "partner_applications"), {
+        companyName: companyName.trim(),
+        vatNumber: vatNumber.trim(),
+        taxOffice: taxOffice.trim(),
+        contactName: contactName.trim(),
+        phone: phone.trim(),
+        email: cleanEmail,
+        venueName: venueName.trim(),
+        venueArea: venueArea.trim(),
+        venueAddress: venueAddress.trim(),
+        venueCategory,
+        notes: notes.trim(),
+        planId: plan.id,
+        planLabel: plan.label,
+        durationMonths: plan.durationMonths,
+        price: plan.price,
+        paymentReference,
+        status: "pending",
+        createdAt: serverTimestamp(),
+      });
+
+      await fetch("/api/send-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "application_received",
+          to: cleanEmail,
+          contactName: contactName.trim(),
+          companyName: companyName.trim(),
+          venueName: venueName.trim(),
+          venueArea: venueArea.trim(),
+          phone: phone.trim(),
+          vatNumber: vatNumber.trim(),
+          planLabel: plan.label,
+          price: plan.price,
+          paymentReference,
+        }),
+      });
+
+      setSubmittedRef(paymentReference);
+    } catch (err) {
+      console.error("Σφάλμα υποβολής αίτησης:", err);
+      setErrorMsg("Παρουσιάστηκε σφάλμα κατά την υποβολή. Δοκιμάστε ξανά.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (submittedRef) {
+    return (
+      <div className="min-h-screen bg-surface text-text-main flex flex-col items-center justify-center p-6">
+        <div className="max-w-md w-full bg-card border border-border-theme rounded-3xl p-8 text-center space-y-4 shadow-lg">
+          <div className="flex justify-center">
+            <BoostOutLogo showTagline={false} />
+          </div>
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl font-bold">
+            ✓
+          </div>
+          <h1 className="text-xl font-black">Η αίτησή σας υποβλήθηκε!</h1>
+          <p className="text-xs text-text-muted leading-relaxed">
+            Λάβαμε τα στοιχεία για το κατάστημα{" "}
+            <strong className="text-text-main">{venueName}</strong>. Σας έχουμε
+            στείλει επιβεβαίωση στο <strong>{email}</strong>. Η ομάδα του Boost
+            Out θα εξετάσει την αίτησή σας εντός 24 ωρών.
+          </p>
+          <div className="p-3 bg-subtle rounded-xl border border-border-theme text-xs">
+            Κωδικός Αίτησης:{" "}
+            <strong className="font-mono text-brand-text">{submittedRef}</strong>
+          </div>
+          <div className="flex gap-2 pt-2">
+            <Link
+              href="/"
+              className="flex-1 py-2.5 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-xs transition"
+            >
+              Αρχική Σελίδα
+            </Link>
+            <Link
+              href="/explore"
+              className="flex-1 py-2.5 bg-subtle hover:bg-border-theme text-text-main font-bold rounded-xl text-xs transition"
+            >
+              Δες Προσφορές
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-surface text-text-main p-6">
+      <div className="max-w-3xl mx-auto space-y-6">
+        {/* Header */}
+        <header className="flex items-center justify-between pb-5 border-b border-border-theme">
+          <Link href="/">
+            <BoostOutLogo />
+          </Link>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/login?role=merchant"
+              className="px-3.5 py-2 bg-card border border-border-theme rounded-xl text-xs font-semibold hover:bg-subtle transition"
+            >
+              Είμαι ήδη Συνεργάτης
+            </Link>
+            <Link
+              href="/"
+              className="px-3.5 py-2 bg-subtle rounded-xl text-xs font-semibold hover:bg-border-theme transition"
+            >
+              ← Αρχική
+            </Link>
+          </div>
+        </header>
+
+        <div className="space-y-1">
+          <span className="text-[10px] font-black uppercase tracking-widest bg-brand text-white px-2.5 py-0.5 rounded-md">
+            Boost Out B2B Partners
+          </span>
+          <h1 className="text-2xl font-black text-text-main">
+            Αίτηση Συνεργασίας Καταστήματος
+          </h1>
+          <p className="text-xs text-text-muted">
+            Ξεκινήστε με <strong>6 μήνες ΔΩΡΕΑΝ</strong> ανά κατάστημα. Μετά τη
+            δοκιμαστική περίοδο, επιλέγετε αν θα συνεχίσετε με €9,99/μήνα σε
+            12-μηνο συμβόλαιο.
+          </p>
+        </div>
+
+        <form
+          onSubmit={handleSubmit}
+          className="bg-card border border-border-theme rounded-3xl p-6 sm:p-8 shadow-sm space-y-6"
+        >
+          {/* 1. Επιλογή Πακέτου */}
+          <div className="space-y-2.5">
+            <label className="block text-xs font-black uppercase tracking-wider text-text-muted">
+              1. Επιλογή Πακέτου (ανά κατάστημα) *
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {PLAN_LIST.map((p) => {
+                const isSelected = selectedPlan === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setSelectedPlan(p.id)}
+                    className={`p-4 rounded-2xl border-2 text-left transition cursor-pointer space-y-1 ${
+                      isSelected
+                        ? "border-brand bg-brand/10"
+                        : "border-border-theme bg-subtle hover:border-text-muted"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-black text-text-main">
+                        {p.label}
+                      </span>
+                      {p.badge && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand text-white shrink-0">
+                          {p.badge}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-lg font-black text-brand">
+                      {p.price === 0 ? "ΔΩΡΕΑΝ (0€)" : `€${p.monthlyEquivalent}/μήνα`}
+                    </div>
+                    <p className="text-[11px] text-text-muted">{p.description}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Στοιχεία Επιχείρησης */}
+          <div className="space-y-3 pt-4 border-t border-border-theme">
+            <h2 className="text-xs font-black uppercase tracking-wider text-text-muted">
+              2. Στοιχεία Επιχείρησης &amp; Υπευθύνου
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-semibold text-text-muted mb-1">
+                  Επωνυμία Επιχείρησης *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                  placeholder="π.χ. Γεύσεις Αθήνας Ι.Κ.Ε."
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-text-muted mb-1">
+                  ΑΦΜ *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={vatNumber}
+                  onChange={(e) => setVatNumber(e.target.value)}
+                  placeholder="9-ψήφιο ΑΦΜ"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-text-muted mb-1">
+                  ΔΟΥ *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={taxOffice}
+                  onChange={(e) => setTaxOffice(e.target.value)}
+                  placeholder="π.χ. ΔΟΥ Α' Αθηνών"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-text-muted mb-1">
+                  Ονοματεπώνυμο Υπευθύνου *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={contactName}
+                  onChange={(e) => setContactName(e.target.value)}
+                  placeholder="π.χ. Νίκος Παπαδόπουλος"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-text-muted mb-1">
+                  Τηλέφωνο Επικοινωνίας *
+                </label>
+                <input
+                  required
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="69XXXXXXXX"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-text-muted mb-1">
+                  Εταιρικό Email (για σύνδεση) *
+                </label>
+                <input
+                  required
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="info@restaurant.gr"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Στοιχεία Καταστήματος */}
+          <div className="space-y-3 pt-4 border-t border-border-theme">
+            <h2 className="text-xs font-black uppercase tracking-wider text-text-muted">
+              3. Στοιχεία Καταστήματος
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-semibold text-text-muted mb-1">
+                  Όνομα Καταστήματος *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={venueName}
+                  onChange={(e) => setVenueName(e.target.value)}
+                  placeholder="π.χ. Bistro Κολωνάκι"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-text-muted mb-1">
+                  Κατηγορία *
+                </label>
+                <select
+                  value={venueCategory}
+                  onChange={(e) => setVenueCategory(e.target.value)}
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-text-muted mb-1">
+                  Περιοχή *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={venueArea}
+                  onChange={(e) => setVenueArea(e.target.value)}
+                  placeholder="π.χ. Παγκράτι"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-text-muted mb-1">
+                  Διεύθυνση *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={venueAddress}
+                  onChange={(e) => setVenueAddress(e.target.value)}
+                  placeholder="Οδός & αριθμός"
+                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="text-xs">
+              <label className="block font-semibold text-text-muted mb-1">
+                Σχόλια / Ωράριο (Προαιρετικό)
+              </label>
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Πείτε μας αν έχετε περισσότερα από ένα καταστήματα ή ειδικές ώρες..."
+                className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+              />
+            </div>
+          </div>
+
+          {errorMsg && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold">
+              ⚠️ {errorMsg}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full py-3.5 bg-brand hover:bg-brand-hover text-white font-black text-sm rounded-2xl shadow-sm transition cursor-pointer disabled:opacity-50"
+          >
+            {submitting
+              ? "Υποβολή Αίτησης..."
+              : "Υποβολή Αίτησης Συνεργασίας →"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+===== FILE: app/merchant/onboarding/page.tsx =====
+"use client";
+
+import Link from "next/link";
+
+export default function MerchantOnboardingLockedPage() {
+  return (
+    <div className="min-h-screen bg-surface text-text-main flex flex-col items-center justify-center p-6 space-y-4">
+      <div className="bg-card border border-border-theme p-8 rounded-3xl max-w-md w-full text-center space-y-4 shadow-sm">
+        <span className="text-4xl block">🔒</span>
+        <h1 className="text-xl font-black text-text-main">
+          Καταχώριση μέσω Διαχειριστή
+        </h1>
+        <p className="text-xs text-text-muted leading-relaxed">
+          Η προσθήκη νέου καταστήματος στο Boost Out πραγματοποιείται αποκλειστικά από τη διαχείριση της πλατφόρμας κατόπιν ενεργοποίησης της μηνιαίας συνδρομής καταστήματος.
+        </p>
+        <div className="flex flex-col gap-2 pt-2">
+          <Link
+            href="/merchant"
+            className="w-full py-2.5 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold transition shadow-sm"
+          >
+            ← Επιστροφή στο Merchant Dashboard
+          </Link>
+          <a
+            href="mailto:partners@Boost Out.gr?subject=Προσθήκη%20Νέου%20Καταστήματος"
+            className="w-full py-2.5 bg-subtle hover:bg-border-theme text-text-main rounded-xl text-xs font-semibold transition border border-border-theme"
+          >
+            Επικοινωνία με το Τμήμα Συνεργατών
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== FILE: app/my-tickets/page.tsx =====
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, useEffect } from "react";
+import Link from "next/link";
+import { QRCodeSVG } from "qrcode.react";
+import { onAuthStateChanged, signOut, User } from "firebase/auth";
+import {
+  collection,
+  query,
+  where,
+  onSnapshot,
+} from "firebase/firestore";
+import { auth, db } from "@/lib/firebase";
+
+interface BookingRecord {
+  id: string;
+  ticketCode: string;
+  venueName: string;
+  timeWindow: string;
+  discount: string;
+  partySize: number;
+  date: string;
+  status: "confirmed" | "used" | "checked_in" | "cancelled";
+}
+
+export default function MyTicketsPage() {
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [tickets, setTickets] = useState<BookingRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+
+const router = useRouter();
+  const [authChecked, setAuthChecked] = useState(false);
+
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      if (!user) {
+        setCurrentUser(null);
+        setTickets([]);
+        setLoading(false);
+        setAuthChecked(true);
+        router.replace("/login");
+        return;
+      }
+      setCurrentUser(user);
+      setAuthChecked(true);
+    });
+    return () => unsubAuth();
+  }, [router]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const q = query(
+      collection(db, "bookings"),
+      where("customerId", "==", currentUser.uid)
+    );
+
+    const unsub = onSnapshot(q, (snapshot) => {
+      const list: BookingRecord[] = [];
+      snapshot.forEach((d) => {
+        list.push({ id: d.id, ...(d.data() as Omit<BookingRecord, "id">) });
+      });
+      setTickets(list);
+      setLoading(false);
+    });
+
+    return () => unsub();
+  }, [currentUser]);
+
+  const handleShare = async (ticket: BookingRecord) => {
+    const shareText = `🍽️ Έκλεισα τραπέζι στο "${ticket.venueName}" μέσω Boost Out!\n📅 Ημερομηνία: ${ticket.date}\n⏰ Ώρα: ${ticket.timeWindow}\n👥 Άτομα: ${ticket.partySize}\n🎁 Έκπτωση: ${ticket.discount}\n🎟️ Κωδικός Κράτησης: ${ticket.ticketCode}\n\nΡαντεβού εκεί!`;
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Κράτηση Boost Out - ${ticket.venueName}`,
+          text: shareText,
+        });
+      } catch (err) {
+        console.log("Share cancelled:", err);
+      }
+    } else if (navigator.clipboard) {
+      await navigator.clipboard.writeText(shareText);
+      alert("Τα στοιχεία της κράτησης αντιγράφηκαν!");
+    }
+  };
+
+if (!authChecked || !currentUser) {
+    return (
+      <div className="min-h-screen bg-surface flex items-center justify-center text-sm text-text-muted">
+        Ανακατεύθυνση στη σύνδεση...
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-surface text-text-main p-6">
+      <header className="max-w-4xl mx-auto flex items-center justify-between pb-6 border-b border-border-theme">
+        <div>
+          <Link href="/explore" className="text-xs text-text-muted hover:text-text-main transition font-medium">
+            ← Επιστροφή
+          </Link>
+          <h1 className="text-2xl font-black text-text-main mt-1">🎟️ Τα Εισιτήριά μου</h1>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {currentUser ? (
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-text-muted font-medium">
+                👤 {currentUser.displayName || currentUser.email}
+              </span>
+              <button
+                onClick={() => signOut(auth)}
+                className="text-xs px-3 py-1.5 bg-card hover:bg-subtle text-text-muted hover:text-red-600 rounded-xl transition border border-border-theme shadow-sm cursor-pointer"
+              >
+                Αποσύνδεση
+              </button>
+            </div>
+          ) : (
+            <Link
+              href="/login"
+              className="text-xs font-bold px-3.5 py-2 bg-brand hover:bg-brand-hover text-white rounded-xl transition shadow-sm"
+            >
+              Σύνδεση Πελάτη
+            </Link>
+          )}
+        </div>
+      </header>
+
+      <main className="max-w-4xl mx-auto py-8 space-y-6">
+        {!currentUser && (
+          <div className="p-4 bg-brand-light border border-brand-border rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+            <span className="text-brand-text">
+              💡 <strong>Συμβουλή:</strong> Συνδεθείτε για να συγχρονίζονται αυτόματα τα εισιτήριά σας σε όλες τις συσκευές σας.
+            </span>
+            <Link
+              href="/login"
+              className="px-3 py-1.5 bg-brand text-white font-bold rounded-lg shrink-0 hover:bg-brand-hover transition shadow-sm"
+            >
+              Σύνδεση / Εγγραφή →
+            </Link>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="text-center py-20 text-text-muted text-sm">Φόρτωση εισιτηρίων...</div>
+        ) : tickets.length === 0 ? (
+          <div className="bg-card border border-border-theme p-12 rounded-3xl text-center space-y-3 shadow-sm">
+            <span className="text-4xl">🎟️</span>
+            <h3 className="text-lg font-bold text-text-main">Δεν έχετε ενεργά εισιτήρια</h3>
+            <p className="text-xs text-text-muted max-w-sm mx-auto">
+              Εξερευνήστε τις διαθέσιμες προσφορές στην αρχική σελίδα και κλείστε το τραπέζι σας με έκπτωση!
+            </p>
+            <div className="pt-2">
+              <Link
+                href="/explore"
+                className="inline-block px-5 py-2.5 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-xs transition shadow-sm"
+              >
+                Αναζήτηση Προσφορών →
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {tickets.map((t) => {
+              const isUsed = t.status === "used" || t.status === "checked_in";
+
+              return (
+                <div
+                  key={t.id}
+                  className={`bg-card border rounded-3xl p-6 shadow-sm flex flex-col justify-between space-y-4 transition ${
+                    isUsed
+                      ? "border-border-theme opacity-60"
+                      : "border-border-theme hover:border-brand shadow-sm"
+                  }`}
+                >
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <span
+                        className={`text-[10px] uppercase font-bold px-2.5 py-1 rounded-full ${
+                          isUsed
+                            ? "bg-subtle text-text-muted"
+                            : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                        }`}
+                      >
+                        {isUsed ? "Εξαργυρωμένο" : "✓ Ενεργό"}
+                      </span>
+                      <h2 className="text-xl font-bold text-text-main mt-2">{t.venueName}</h2>
+                      <p className="text-xs text-text-muted">
+                        📅 {t.date} | ⏰ {t.timeWindow}
+                      </p>
+                      <p className="text-xs text-text-main mt-1">
+                        👥 {t.partySize} άτομα | Έκπτωση:{" "}
+                        <strong className="text-brand-text font-bold">{t.discount}</strong>
+                      </p>
+                    </div>
+
+                    <div className="bg-subtle border border-border-theme p-2.5 rounded-xl shrink-0">
+                      <QRCodeSVG
+                        value={`Boost Out:${t.ticketCode}|${t.venueName}|${t.partySize}P`}
+                        size={90}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-border-theme flex items-center justify-between">
+                    <span className="font-mono font-bold text-brand-text text-sm">
+                      {t.ticketCode}
+                    </span>
+
+                    <button
+                      onClick={() => handleShare(t)}
+                      className="px-3 py-1.5 bg-subtle hover:bg-border-theme text-text-main rounded-xl text-xs font-semibold transition flex items-center gap-1 cursor-pointer border border-border-theme"
+                    >
+                      <span>📲</span> Κοινοποίηση
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+===== FILE: app/account/page.tsx =====
+"use client";
+
+import { ConsumerPlanCard } from "@/components/ConsumerPlanCard";
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import {
+  onAuthStateChanged,
+  updateProfile,
+  sendPasswordResetEmail,
+  signOut,
+  deleteUser,
+  User,
+} from "firebase/auth";
+import {
+  doc,
+  getDoc,
+  onSnapshot,
+  setDoc,
+  deleteDoc,
+  serverTimestamp,
+} from "firebase/firestore";
+import { auth, db } from "@/lib/firebase";
+
+interface MicroZonePass {
+  type: "student" | "office";
+  email: string;
+}
+
+export default function AccountSettingsPage() {
+  const router = useRouter();
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const [displayName, setDisplayName] = useState("");
+  const [streak, setStreak] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const [passwordResetMsg, setPasswordResetMsg] = useState<{
+    type: "success" | "error";
+    text: string;
+    } | null>(null);
+  const [sendingReset, setSendingReset] = useState(false);
+
+  // Micro-Zone Pass (Φοιτητικό / Office Break)
+  const [verifiedPass, setVerifiedPass] = useState<MicroZonePass | null>(null);
+  const [passEmailInput, setPassEmailInput] = useState("");
+  const [savingPass, setSavingPass] = useState(false);
+
+  // GDPR Account Deletion State
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let unsubUserDoc = () => {};
+
+    const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
+      if (!currentUser) {
+        router.replace("/login");
+        return;
+      }
+      setUser(currentUser);
+      setDisplayName(currentUser.displayName || "");
+
+      unsubUserDoc = onSnapshot(
+        doc(db, "users", currentUser.uid),
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data();
+            if (data.name && !currentUser.displayName) setDisplayName(data.name);
+            setStreak(data.streak ?? 0);
+            setVerifiedPass(data.microZonePass || null);
+          }
+          setLoading(false);
+        },
+        (err) => {
+          if (err.code !== "permission-denied") console.error(err);
+        }
+      );
+    });
+
+    return () => {
+      unsubAuth();
+      unsubUserDoc();
+    };
+  }, [router]);
+
+  const handleSaveName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || displayName.trim().length < 2) return;
+
+    setSaving(true);
+    setMessage(null);
+    try {
+      const cleanName = displayName.trim();
+      await updateProfile(user, { displayName: cleanName });
+      await setDoc(
+        doc(db, "users", user.uid),
+        { name: cleanName, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      setMessage("✓ Το όνομά σου ενημερώθηκε επιτυχώς!");
+    } catch (err) {
+      console.error(err);
+      setMessage("✕ Σφάλμα κατά την αποθήκευση.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleActivatePass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    const clean = passEmailInput.trim().toLowerCase();
+    if (!clean.includes("@")) {
+      setMessage("✕ Παρακαλώ εισάγετε ένα έγκυρο email.");
+      return;
+    }
+
+    const isStudent =
+      clean.endsWith(".edu.gr") ||
+      clean.includes("uni") ||
+      clean.includes("student") ||
+      clean.endsWith(".gr");
+
+    const newPass: MicroZonePass = {
+      type: isStudent ? "student" : "office",
+      email: clean,
+    };
+
+    setSavingPass(true);
+    setMessage(null);
+    try {
+      await setDoc(
+        doc(db, "users", user.uid),
+        { microZonePass: newPass, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      setPassEmailInput("");
+      setMessage(
+        newPass.type === "student"
+          ? "✓ Το Φοιτητικό Πάσο ενεργοποιήθηκε! Τα αποκλειστικά deals εμφανίζονται πλέον στην αρχική."
+          : "✓ Το Office Break Pass ενεργοποιήθηκε! Τα lunch deals (13:00–16:00) εμφανίζονται πλέον στην αρχική."
+      );
+    } catch (err) {
+      console.error(err);
+      setMessage("✕ Σφάλμα κατά την ενεργοποίηση του πάσου.");
+    } finally {
+      setSavingPass(false);
+    }
+  };
+
+  const handleRemovePass = async () => {
+    if (!user) return;
+    setSavingPass(true);
+    setMessage(null);
+    try {
+      await setDoc(
+        doc(db, "users", user.uid),
+        { microZonePass: null, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      setMessage("✓ Το πάσο αφαιρέθηκε από τον λογαριασμό σου.");
+    } catch (err) {
+      console.error(err);
+      setMessage("✕ Σφάλμα κατά την αφαίρεση του πάσου.");
+    } finally {
+      setSavingPass(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    if (!user?.email) return;
+    setSendingReset(true);
+    setPasswordResetMsg(null);
+    try {
+      await sendPasswordResetEmail(auth, user.email, {
+        url: `${window.location.origin}/`,
+        handleCodeInApp: false,
+      });
+      setPasswordResetMsg({
+        type: "success",
+        text: "✓ Σας στάλθηκε email επαναφοράς κωδικού. Ελέγξτε τα εισερχόμενά σας (ή τα Spam).",
+      });
+    } catch {
+      setPasswordResetMsg({
+        type: "error",
+        text: "✕ Αδυναμία αποστολής email αλλαγής κωδικού. Δοκιμάστε ξανά σε λίγο.",
+      });
+    } finally {
+      setSendingReset(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!user || deleteConfirmText.trim().toUpperCase() !== "ΔΙΑΓΡΑΦΗ") return;
+
+    setIsDeleting(true);
+    setDeleteError(null);
+
+    try {
+      // Έλεγχος αν ο χρήστης είναι και ενεργός Συνεργάτης (Merchant)
+      const merchantSnap = await getDoc(doc(db, "merchants", user.uid));
+      if (merchantSnap.exists()) {
+        setDeleteError(
+          "Ο λογαριασμός σου συνδέεται με προφίλ Συνεργάτη (Επιχείρηση). Για ακύρωση συνδρομής και διαγραφή, επικοινώνησε με την υποστήριξη του Boost Out."
+        );
+        setIsDeleting(false);
+        return;
+      }
+
+      await deleteDoc(doc(db, "users", user.uid));
+      await deleteUser(user);
+
+      localStorage.removeItem("Boost Out_tickets");
+      localStorage.removeItem("Boost Out_microzone_pass");
+
+      router.replace("/");
+    } catch (err: unknown) {
+      console.error("Account deletion error:", err);
+      const code = (err as { code?: string })?.code;
+      if (code === "auth/requires-recent-login") {
+        setDeleteError(
+          "Για λόγους ασφαλείας, πρέπει να κάνεις αποσύνδεση και ξανά σύνδεση πριν διαγράψεις τον λογαριασμό σου."
+        );
+      } else {
+        setDeleteError("Παρουσιάστηκε σφάλμα κατά τη διαγραφή. Δοκίμασε ξανά.");
+      }
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  if (loading || !user) {
+    return (
+      <div className="min-h-screen bg-surface flex items-center justify-center text-sm text-text-muted">
+        Φόρτωση ρυθμίσεων...
+      </div>
+    );
+  }
+
+  const isPasswordProvider = user.providerData.some((p) => p.providerId === "password");
+
+  return (
+    <div className="min-h-screen bg-surface text-text-main p-6">
+      <div className="max-w-xl mx-auto space-y-6">
+        <header className="flex items-center justify-between pb-4 border-b border-border-theme">
+          <div>
+            <h1 className="text-xl font-black text-text-main">Ρυθμίσεις Λογαριασμού</h1>
+            <p className="text-xs text-text-muted">Διαχείριση προφίλ, πάσου & ασφάλειας</p>
+          </div>
+          <Link
+            href="/explore"
+            className="text-xs font-bold px-3 py-2 bg-card border border-border-theme rounded-xl hover:bg-subtle transition"
+          >
+            ← Προσφορές
+          </Link>
+        </header>
+
+{message && (
+          <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-xs font-bold">
+            {message}
+          </div>
+        )}
+
+        {/* Πλάνο Εισιτηρίων Boost Out & Αναβάθμιση €3/μήνα */}
+        <ConsumerPlanCard userId={user.uid} userEmail={user.email || ""} />
+
+        {/* Κάρτα VIP Streak */}
+        <section className="bg-card border border-border-theme rounded-3xl p-5 flex items-center justify-between shadow-sm">
+          <div>
+            <div className="text-xs font-bold text-text-muted uppercase tracking-wider">
+              Το VIP Streak σου
+            </div>
+            <div className="text-sm font-bold text-text-main mt-1">
+              {streak >= 3
+                ? "⭐ Είσαι VIP! Έχεις πρόσβαση στα Secret Deals."
+                : `Χρειάζεσαι ${3 - streak} ακόμα check-in για VIP status.`}
+            </div>
+          </div>
+          <div className="flex gap-1 text-2xl">
+            {[1, 2, 3].map((i) => (
+              <span key={i} className={i <= streak ? "opacity-100" : "opacity-25 grayscale"}>
+                ☕
+              </span>
+            ))}
+          </div>
+        </section>
+
+        {/* 🎓 / 💼 Πάσο / Office Break (Micro-Zone Deals) */}
+        <section className="bg-card border border-border-theme rounded-3xl p-6 space-y-4 shadow-sm">
+          <div>
+            <h2 className="text-sm font-bold text-text-main flex items-center gap-2">
+              <span>🎓 / 💼</span> Πάσο / Office Break (Micro-Zone Deals)
+            </h2>
+            <p className="text-xs text-text-muted mt-1 leading-relaxed">
+              Δήλωσε το ακαδημαϊκό σου email (π.χ. <code>.edu.gr</code>) ή το εταιρικό σου email
+              για να ξεκλειδώσεις αποκλειστικές προσφορές <strong>Φοιτητικού Πάσου</strong> ή{" "}
+              <strong>Office Lunch Break (13:00–16:00)</strong>.
+            </p>
+          </div>
+
+          {verifiedPass && (
+            <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-between text-xs">
+              <div>
+                <div className="font-bold text-indigo-700">
+                  Ενεργό:{" "}
+                  {verifiedPass.type === "student"
+                    ? "🎓 Φοιτητικό Πάσο"
+                    : "💼 Office Break Pass"}
+                </div>
+                <div className="text-text-muted mt-0.5">{verifiedPass.email}</div>
+              </div>
+              <button
+                type="button"
+                disabled={savingPass}
+                onClick={handleRemovePass}
+                className="text-red-600 hover:underline font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Αφαίρεση
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={handleActivatePass} className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="email"
+              required
+              placeholder="π.χ. name@aegean.gr ή name@company.com"
+              value={passEmailInput}
+              onChange={(e) => setPassEmailInput(e.target.value)}
+              className="flex-1 bg-subtle border border-border-theme rounded-xl px-4 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+            />
+            <button
+              type="submit"
+              disabled={savingPass}
+              className="px-5 py-2.5 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-xs transition cursor-pointer disabled:opacity-50 shrink-0 shadow-sm"
+            >
+              {savingPass
+                ? "Αποθήκευση..."
+                : verifiedPass
+                ? "Ενημέρωση Πάσου"
+                : "Ενεργοποίηση Πάσου"}
+            </button>
+          </form>
+        </section>
+
+        {/* Στοιχεία Προφίλ */}
+        <section className="bg-card border border-border-theme rounded-3xl p-6 space-y-4 shadow-sm">
+          <h2 className="text-sm font-bold text-text-main">Προσωπικά Στοιχεία</h2>
+
+          <form onSubmit={handleSaveName} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-text-muted mb-1">
+                Ονοματεπώνυμο
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                className="w-full bg-subtle border border-border-theme rounded-xl px-4 py-2.5 text-sm text-text-main focus:outline-none focus:border-brand"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-text-muted mb-1">
+                Email
+              </label>
+              <div className="flex items-center justify-between bg-subtle border border-border-theme rounded-xl px-4 py-2.5 text-sm text-text-muted">
+                <span>{user.email}</span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
+                  ✓ Επιβεβαιωμένο
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-5 py-2.5 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
+            >
+              {saving ? "Αποθήκευση..." : "Αποθήκευση Αλλαγών"}
+            </button>
+          </form>
+        </section>
+
+        {/* Ασφάλεια & Έξοδος */}
+        <section className="bg-card border border-border-theme rounded-3xl p-6 space-y-3 shadow-sm">
+          <h2 className="text-sm font-bold text-text-main">Ασφάλεια & Σύνδεση</h2>
+
+          {isPasswordProvider && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={sendingReset}
+                onClick={handlePasswordReset}
+                className="w-full py-2.5 px-4 bg-subtle hover:bg-border-theme text-text-main font-semibold rounded-xl text-xs transition text-left cursor-pointer disabled:opacity-50"
+              >
+                {sendingReset
+                  ? "⏳ Αποστολή email..."
+                  : "🔑 Αποστολή email για αλλαγή κωδικού πρόσβασης"}
+              </button>
+
+              {passwordResetMsg && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-semibold border ${
+                    passwordResetMsg.type === "success"
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                      : "bg-red-50 border-red-200 text-red-700"
+                  }`}
+                >
+                  {passwordResetMsg.text}
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={async () => {
+              await signOut(auth);
+              router.push("/");
+            }}
+            className="w-full py-2.5 px-4 bg-subtle hover:bg-border-theme text-text-main font-semibold rounded-xl text-xs transition text-left cursor-pointer"
+          >
+            🚪 Αποσύνδεση από τον λογαριασμό
+          </button>
+        </section>
+
+        {/* Danger Zone - GDPR Διαγραφή Λογαριασμού */}
+        <section className="bg-red-50/60 border border-red-200 rounded-3xl p-6 space-y-3">
+          <div>
+            <h2 className="text-sm font-bold text-red-700">Διαγραφή Λογαριασμού (GDPR)</h2>
+            <p className="text-xs text-red-600/90 mt-1">
+              Η διαγραφή είναι οριστική. Θα διαγραφούν το προφίλ σου και το VIP Streak σου και δεν θα μπορείς να τα επαναφέρεις.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteConfirmText("");
+              setDeleteError(null);
+              setShowDeleteModal(true);
+            }}
+            className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl text-xs transition cursor-pointer shadow-sm"
+          >
+            🗑️ Οριστική Διαγραφή Λογαριασμού
+          </button>
+        </section>
+      </div>
+
+      {/* Modal Επιβεβαίωσης Διαγραφής */}
+      {showDeleteModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-card border border-border-theme rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl">
+            <h3 className="text-base font-black text-red-600">
+              Είσαι σίγουρος για τη διαγραφή;
+            </h3>
+            <p className="text-xs text-text-muted leading-relaxed">
+              Αυτή η ενέργεια δεν αναιρείται. Για επιβεβαίωση, πληκτρολόγησε τη λέξη{" "}
+              <strong className="text-text-main font-mono">ΔΙΑΓΡΑΦΗ</strong> παρακάτω:
+            </p>
+
+            <input
+              type="text"
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              placeholder="ΔΙΑΓΡΑΦΗ"
+              className="w-full bg-subtle border border-border-theme rounded-xl px-4 py-2.5 text-sm text-text-main focus:outline-none focus:border-red-500"
+            />
+
+            {deleteError && (
+              <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold">
+                {deleteError}
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setShowDeleteModal(false)}
+                className="flex-1 py-2.5 bg-subtle hover:bg-border-theme text-text-main rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                Άκυρο
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isDeleting || deleteConfirmText.trim().toUpperCase() !== "ΔΙΑΓΡΑΦΗ"
+                }
+                onClick={handleDeleteAccount}
+                className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition disabled:opacity-40 cursor-pointer"
+              >
+                {isDeleting ? "Διαγραφή..." : "Οριστική Διαγραφή"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+===== FILE: components/ConsumerPlanCard.tsx =====
+"use client";
+
+import { useEffect, useState } from "react";
+import { checkConsumerTicketQuota, ConsumerQuotaResult } from "@/lib/consumerQuota";
+
+export function ConsumerPlanCard({
+  userId,
+  userEmail,
+}: {
+  userId: string;
+  userEmail: string;
+}) {
+  const [quota, setQuota] = useState<ConsumerQuotaResult | null>(null);
+  const [loadingCheckout, setLoadingCheckout] = useState(false);
+
+  useEffect(() => {
+    checkConsumerTicketQuota(userId)
+      .then(setQuota)
+      .catch(console.error);
+  }, [userId]);
+
+  const handleUpgrade = async () => {
+    setLoadingCheckout(true);
+    try {
+      const res = await fetch("/api/checkout/consumer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, userEmail }),
+      });
+      const data = await res.json();
+      if (data.url) {
+        window.location.href = data.url;
+      } else {
+        alert(data.error || "Σφάλμα σύνδεσης με το Stripe.");
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Σφάλμα εκκίνησης πληρωμής.");
+    } finally {
+      setLoadingCheckout(false);
+    }
+  };
+
+  if (!quota) return null;
+
+  return (
+    <section className="bg-card border border-border-theme rounded-3xl p-6 shadow-sm space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <span className="text-[10px] font-black uppercase tracking-widest text-brand-text">
+            Πλάνο Εισιτηρίων Boost Out
+          </span>
+          <h2 className="text-base font-black text-text-main mt-0.5">
+            {quota.tier === "unlimited_paid" && "⭐ Unlimited (€3/μήνα) — Ενεργό"}
+            {quota.tier === "trial_3m" && "🎉 3 Μήνες Δωρεάν Απεριόριστα"}
+            {quota.tier === "basic_3_per_month" &&
+              `🎟️ Βασικό Πλάνο — Απομένουν ${Math.max(0, (quota.limit ?? 3) - quota.usedThisMonth)} από ${quota.limit} εισιτήρια αυτόν τον μήνα`}
+          </h2>
+          <p className="text-xs text-text-muted mt-1">
+            {quota.tier === "unlimited_paid"
+              ? "Έχεις απεριόριστα εισιτήρια και QR codes κάθε μήνα χωρίς όριο."
+              : quota.tier === "trial_3m"
+              ? "Απολαμβάνεις απεριόριστα εισιτήρια για τους πρώτους 3 μήνες. Μετά ισχύουν 3 εισιτήρια/μήνα ή €3/μήνα για απεριόριστα."
+              : "Αναβάθμισε με €3/μήνα για απεριόριστα εισιτήρια & QR codes χωρίς μηνιαίο όριο."}
+          </p>
+        </div>
+        {quota.tier === "basic_3_per_month" && (
+        /* {quota.tier !== "unlimited_paid" && ( */
+          <button
+            type="button"
+            disabled={loadingCheckout}
+            onClick={handleUpgrade}
+            className="px-5 py-3 bg-brand hover:bg-brand-hover text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer shrink-0 disabled:opacity-50"
+          >
+            {loadingCheckout
+              ? "Μετάβαση στο Stripe..."
+              : "⚡ Αναβάθμιση σε Απεριόριστα (€3/μήνα)"}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+===== FILE: components/VenueMap.tsx =====
+"use client";
+
+import { useState, useEffect } from "react";
+import { MapContainer, TileLayer, Marker, Popup, useMap } from "react-leaflet";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+
+export type TableStatus = "plenty" | "few" | "full";
+
+export interface MapVenue {
+  name: string;
+  category: string;
+  area: string;
+  address?: string;
+  lat: number;
+  lng: number;
+  bestDiscount: string;
+  tableStatus?: TableStatus;
+  takeawayReady?: boolean;
+  panicDealActive?: boolean;
+  panicDealText?: string;
+  vibeTags?: string[];
+  microZoneType?: "student" | "office" | null;
+}
+
+// Δημιουργία πινέζας με Badge Έκπτωσης
+const createDiscountPinIcon = (discount: string) => {
+  return L.divIcon({
+    className: "custom-venue-pin",
+    html: `
+      <div style="position: relative; display: flex; flex-direction: column; align-items: center;">
+        <div style="
+          background: var(--brand-primary, #f97316);
+          color: #ffffff;
+          font-weight: 900;
+          font-size: 11px;
+          padding: 2px 7px;
+          border-radius: 8px;
+          box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+          border: 1.5px solid #ffffff;
+          white-space: nowrap;
+          margin-bottom: 2px;
+        ">
+          ${discount}
+        </div>
+        <div style="
+          background-color: var(--brand-primary, #f97316);
+          width: 30px;
+          height: 30px;
+          border-radius: 50% 50% 50% 0;
+          transform: rotate(-45deg);
+          border: 2px solid #ffffff;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          box-shadow: 0 4px 10px rgba(0,0,0,0.25);
+        ">
+          <span style="transform: rotate(45deg); font-size: 14px;">🍽️</span>
+        </div>
+      </div>
+    `,
+    iconSize: [42, 54],
+    iconAnchor: [21, 54],
+    popupAnchor: [0, -50],
+  });
+};
+
+// Μπλε πινέζα για τη θέση του χρήστη
+const userLocationIcon = L.divIcon({
+  className: "custom-user-pin",
+  html: `
+    <div style="position: relative; display: flex; align-items: center; justify-content: center;">
+      <div style="
+        position: absolute;
+        width: 32px;
+        height: 32px;
+        background: rgba(59, 130, 246, 0.3);
+        border-radius: 50%;
+        animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
+      "></div>
+      <div style="
+        width: 18px;
+        height: 18px;
+        background: #3b82f6;
+        border: 3px solid #ffffff;
+        border-radius: 50%;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+      "></div>
+    </div>
+  `,
+  iconSize: [32, 32],
+  iconAnchor: [16, 16],
+  popupAnchor: [0, -16],
+});
+
+function MapBoundsUpdater({
+  venues,
+  userPos,
+}: {
+  venues: MapVenue[];
+  userPos: [number, number] | null;
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (userPos && venues.length === 0) {
+      map.setView(userPos, 15);
+      return;
+    }
+    if (venues.length === 0) return;
+
+    if (venues.length === 1 && !userPos) {
+      map.setView([venues[0].lat, venues[0].lng], 15);
+    } else {
+      const points: [number, number][] = venues.map((v) => [v.lat, v.lng]);
+      if (userPos) points.push(userPos);
+      const bounds = L.latLngBounds(points);
+      map.fitBounds(bounds, { padding: [50, 50] });
+    }
+  }, [venues, userPos, map]);
+
+  return null;
+}
+
+export default function VenueMap({ venues }: { venues: MapVenue[] }) {
+  const [userPosition, setUserPosition] = useState<[number, number] | null>(null);
+  const [locating, setLocating] = useState(false);
+
+  // Εντοπισμός Τοποθεσίας Χρήστη
+  const handleLocateMe = () => {
+    if (!navigator.geolocation) {
+      alert("Η γεωγραφική τοποθεσία δεν υποστηρίζεται από τον browser σας.");
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserPosition([pos.coords.latitude, pos.coords.longitude]);
+        setLocating(false);
+      },
+      (err) => {
+        console.warn("Geolocation error:", err);
+        alert("Δεν ήταν δυνατή η ανάκτηση της τοποθεσίας σας. Βεβαιωθείτε ότι έχετε δώσει δικαίωμα πρόσβασης.");
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const centerLat = userPosition?.[0] ?? (venues[0]?.lat || 37.9838);
+  const centerLng = userPosition?.[1] ?? (venues[0]?.lng || 23.7275);
+
+  return (
+    <div className="w-full h-84 md:h-96 rounded-3xl overflow-hidden border border-border-theme shadow-2xl relative z-0">
+      <div className="absolute top-4 right-4 z-[500]">
+        <button
+          type="button"
+          onClick={handleLocateMe}
+          disabled={locating}
+          className="bg-card/90 hover:bg-card text-text-main border border-border-theme px-3 py-2 rounded-xl text-xs font-bold shadow-xl flex items-center gap-1.5 backdrop-blur-md transition cursor-pointer"
+        >
+          <span>📍</span>
+          <span>{locating ? "Εντοπισμός..." : "Η Τοποθεσία μου"}</span>
+        </button>
+      </div>
+
+      <MapContainer
+        center={[centerLat, centerLng]}
+        zoom={14}
+        scrollWheelZoom={false}
+        className="w-full h-full"
+      >
+        <TileLayer
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        />
+
+        <MapBoundsUpdater venues={venues} userPos={userPosition} />
+
+        {/* Πινέζα Χρήστη */}
+        {userPosition && (
+          <Marker position={userPosition} icon={userLocationIcon}>
+            <Popup>
+              <div className="p-1 font-bold text-xs text-text-main">
+                📍 Είστε εδώ!
+              </div>
+            </Popup>
+          </Marker>
+        )}
+
+        {/* Πινέζες Καταστημάτων με ποσοστό έκπτωσης */}
+        {venues.map((v, idx) => (
+          <Marker
+            key={`${v.name}-${idx}`}
+            position={[v.lat, v.lng]}
+            icon={createDiscountPinIcon(v.bestDiscount)}
+          >
+            <Popup className="custom-leaflet-popup">
+              <div className="p-1 space-y-1.5 min-w-[190px]">
+                <h4 className="font-black text-text-main text-sm leading-tight">
+                  {v.name}
+                </h4>
+
+                <div className="text-[11px] text-text-muted font-medium">
+                  {v.category}
+                </div>
+
+                <div className="text-[11px] text-text-main bg-subtle p-2 rounded-xl border border-border-theme">
+                  📍 <strong>{v.address || v.area}</strong>
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-[11px] font-bold text-brand-text bg-brand-light border border-brand-border px-2 py-0.5 rounded-md">
+                    Έως {v.bestDiscount}
+                  </span>
+
+                  <a
+                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                      `${v.name} ${v.address || v.area}`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[10px] text-brand hover:underline font-bold"
+                  >
+                    Οδηγίες →
+                  </a>
+                </div>
+              </div>
+            </Popup>
+          </Marker>
+        ))}
+      </MapContainer>
+    </div>
+  );
+}
+
+===== FILE: lib/consumerQuota.ts =====
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  where,
+} from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { CONSUMER_QUOTA } from "@/lib/plans";
+
+export interface ConsumerQuotaResult {
+  canBook: boolean;
+  tier: "trial_3m" | "unlimited_paid" | "basic_3_per_month";
+  usedThisMonth: number;
+  limit: number | null; // null = απεριόριστα
+  reason?: string;
+}
+
+export async function checkConsumerTicketQuota(
+  userId: string
+): Promise<ConsumerQuotaResult> {
+  const userSnap = await getDoc(doc(db, "users", userId));
+  const userData = userSnap.exists() ? userSnap.data() : {};
+
+  // 1. Έχει ενεργή πληρωμένη συνδρομή €3/μήνα;
+  if (
+    userData?.consumerSubscription?.status === "active" &&
+    userData?.consumerSubscription?.plan === "unlimited"
+  ) {
+    return {
+      canBook: true,
+      tier: "unlimited_paid",
+      usedThisMonth: 0,
+      limit: null,
+    };
+  }
+
+  // 2. Είναι ακόμα στους πρώτους 3 μήνες από την εγγραφή;
+  const createdMs: number =
+    typeof userData?.createdAt === "number"
+      ? userData.createdAt
+      : userData?.createdAt?.toMillis?.() || Date.now();
+
+  const threeMonthsLater = new Date(createdMs);
+  threeMonthsLater.setMonth(
+    threeMonthsLater.getMonth() + CONSUMER_QUOTA.FREE_UNLIMITED_MONTHS
+  );
+
+  if (Date.now() < threeMonthsLater.getTime()) {
+    return {
+      canBook: true,
+      tier: "trial_3m",
+      usedThisMonth: 0,
+      limit: null,
+    };
+  }
+
+  // 3. Μετά τους 3 μήνες (Βασικό Επίπεδο: 3 εισιτήρια/μήνα)
+  const now = new Date();
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+  const q = query(
+    collection(db, "bookings"),
+    where("customerId", "==", userId)
+  );
+  const snap = await getDocs(q);
+
+  const usedThisMonth = snap.docs.filter((d) => {
+    const data = d.data();
+    if (data.status === "cancelled") return false;
+    const bookingMs = data.createdAt?.toMillis?.() || 0;
+    return bookingMs >= startOfMonth;
+  }).length;
+
+  const limit = CONSUMER_QUOTA.BASIC_MONTHLY_TICKETS;
+
+  if (usedThisMonth >= limit) {
+    return {
+      canBook: false,
+      tier: "basic_3_per_month",
+      usedThisMonth,
+      limit,
+      reason: `Έχεις εξαντλήσει τα ${limit} δωρεάν εισιτήρια του μήνα. Αναβάθμισε σε Απεριόριστα με €${CONSUMER_QUOTA.UNLIMITED_MONTHLY_PRICE}/μήνα!`,
+    };
+  }
+
+  return {
+    canBook: true,
+    tier: "basic_3_per_month",
+    usedThisMonth,
+    limit,
+  };
+}
+
+===== FILE: lib/plans.ts =====
+// --- B2B: ΠΑΚΕΤΑ ΚΑΤΑΣΤΗΜΑΤΩΝ (ανά κατάστημα) ---
+export type SubscriptionPlanId = "launch_free_6m" | "annual_12m";
+
+export interface SubscriptionPlan {
+  id: SubscriptionPlanId;
+  label: string;
+  durationMonths: number;
+  price: number; // Συνολικό ποσό ή μηνιαία χρέωση
+  monthlyEquivalent: number;
+  badge?: string;
+  description: string;
+}
+
+export const SUBSCRIPTION_PLANS: Record<SubscriptionPlanId, SubscriptionPlan> = {
+  launch_free_6m: {
+    id: "launch_free_6m",
+    label: "Περίοδος Εκκίνησης (6 Μήνες Δωρεάν)",
+    durationMonths: 6,
+    price: 0,
+    monthlyEquivalent: 0,
+    badge: "ΔΩΡΕΑΝ ΕΚΚΙΝΗΣΗ",
+    description: "6 μήνες δωρεάν πρόσβαση χωρίς δέσμευση, ανά κατάστημα",
+  },
+  annual_12m: {
+    id: "annual_12m",
+    label: "12-μηνο Συμβόλαιο (€9,99/μήνα)",
+    durationMonths: 12,
+    price: 119.88,
+    monthlyEquivalent: 9.99,
+    badge: "€9,99 / μήνα",
+    description: "Πλήρης πρόσβαση για 12 μήνες μετά την περίοδο εκκίνησης",
+  },
+};
+
+export const PLAN_LIST = Object.values(SUBSCRIPTION_PLANS);
+
+// --- B2C: ΠΑΚΕΤΑ ΚΑΤΑΝΑΛΩΤΩΝ ---
+export const CONSUMER_QUOTA = {
+  FREE_UNLIMITED_MONTHS: 3, // Πρώτοι 3 μήνες απεριόριστα
+  BASIC_MONTHLY_TICKETS: 3, // Μετά τους 3 μήνες: 3 εισιτήρια/μήνα
+  UNLIMITED_MONTHLY_PRICE: 3, // €3/μήνα για απεριόριστα
+} as const;

@@ -1,7 +1,7 @@
 "use client";
 
 import { checkConsumerTicketQuota } from "@/lib/consumerQuota";
-import { useState, useEffect, use } from "react";
+import { useState, useEffect, useMemo, use } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { onAuthStateChanged, User } from "firebase/auth";
@@ -17,6 +17,14 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import {
+  getTodayIsoDate,
+  getTodayGreekDayName,
+  isSlotActiveToday,
+  getSlotRemainingTables,
+  timeToMinutes,
+  parseTimeWindowEndDate,
+} from "@/lib/schedule";
 
 interface SlotDeal {
   id: string;
@@ -26,6 +34,10 @@ interface SlotDeal {
   discount: string;
   availableTables: number;
   totalTables: number;
+  dayOfWeek?: string;
+  specificDate?: string;
+  dailyBookings?: Record<string, number>;
+  isVipOnly?: boolean;
 }
 
 interface VenueDetails {
@@ -42,6 +54,119 @@ interface VenueDetails {
   highlights: string[];
   isPublished?: boolean;
   subscriptionStatus?: string;
+  subscription?: {
+    status?: string;
+  };
+}
+
+function useSlotCountdown(timeWindow: string) {
+  const [timeLeft, setTimeLeft] = useState<{ label: string; isExpired: boolean }>({
+    label: "",
+    isExpired: false,
+  });
+
+  useEffect(() => {
+    const calculate = () => {
+      const now = new Date();
+      const target = parseTimeWindowEndDate(timeWindow, now);
+      if (!target) {
+        setTimeLeft({ label: "", isExpired: false });
+        return;
+      }
+
+      const diff = target.getTime() - now.getTime();
+      if (diff <= 0) {
+        setTimeLeft({ label: "Έληξε", isExpired: true });
+        return;
+      }
+
+      const hours = Math.floor(diff / (1000 * 60 * 60));
+      const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+      const seconds = Math.floor((diff % (1000 * 60)) / 1000);
+
+      if (hours > 0) {
+        setTimeLeft({ label: `${hours}ώ ${minutes}λ`, isExpired: false });
+      } else {
+        setTimeLeft({
+          label: `${minutes}λ ${seconds < 10 ? "0" : ""}${seconds}δ`,
+          isExpired: false,
+        });
+      }
+    };
+
+    calculate();
+    const interval = setInterval(calculate, 1000);
+    return () => clearInterval(interval);
+  }, [timeWindow]);
+
+  return timeLeft;
+}
+
+function VenueSlotCard({
+  slot,
+  userStreak,
+  onSelect,
+}: {
+  slot: SlotDeal;
+  userStreak: number;
+  onSelect: () => void;
+}) {
+  const { label, isExpired } = useSlotCountdown(slot.timeWindow);
+  const isLockedVip = Boolean(slot.isVipOnly && userStreak < 3);
+  const isAvailable = slot.availableTables > 0 && !isExpired && !isLockedVip;
+  const isRecurring = Boolean(slot.dayOfWeek && slot.dayOfWeek !== "Σήμερα");
+
+  return (
+    <div className="bg-card border border-border-theme p-5 rounded-2xl flex flex-col justify-between space-y-3 shadow-sm hover:border-brand transition">
+      <div className="flex justify-between items-start gap-2">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-base font-bold text-text-main">
+              {slot.timeWindow}
+            </span>
+            {slot.isVipOnly && (
+              <span className="text-[10px] font-bold bg-brand text-white px-2 py-0.5 rounded-full">
+                ⭐ VIP
+              </span>
+            )}
+            {label && (
+              <span
+                className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold ${
+                  isExpired
+                    ? "bg-red-100 text-red-700 border border-red-200"
+                    : "bg-brand-light text-brand-text border border-brand-border"
+                }`}
+              >
+                ⏳ {label}
+              </span>
+            )}
+          </div>
+          <div className="text-sm text-brand-text font-bold">{slot.discount}</div>
+          <div className="text-[11px] text-text-muted">
+            {isRecurring ? `🔁 Κάθε ${slot.dayOfWeek}` : "⚡ Σημερινή Προσφορά"}
+          </div>
+        </div>
+        <span className="text-xs bg-subtle text-text-main font-medium px-2.5 py-1 rounded-lg border border-border-theme shrink-0">
+          {slot.availableTables} τραπέζια
+        </span>
+      </div>
+
+      <button
+        type="button"
+        disabled={!isAvailable}
+        onClick={onSelect}
+        className="w-full py-2 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-xs transition disabled:opacity-40 shadow-sm cursor-pointer disabled:cursor-not-allowed"
+      >
+        {isLockedVip
+          ? "🔒 Μόνο για VIPs (Streak 3+)"
+          : isExpired
+          ? "Έληξε"
+          : slot.availableTables > 0
+          ? "Κράτηση Θέσης"
+          : "Εξαντλήθηκε"}
+      </button>
+    </div>
+  );
 }
 
 export default function VenueProfilePage({
@@ -54,19 +179,39 @@ export default function VenueProfilePage({
   const venueIdOrSlug = resolvedParams.id;
 
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [userStreak, setUserStreak] = useState(0);
   const [venue, setVenue] = useState<VenueDetails | null>(null);
   const [venueLoading, setVenueLoading] = useState(true);
-  const [slots, setSlots] = useState<SlotDeal[]>([]);
+  const [rawSlots, setRawSlots] = useState<SlotDeal[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<SlotDeal | null>(null);
   const [partySize, setPartySize] = useState(2);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [bookingSuccessCode, setBookingSuccessCode] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
+    let unsubUser = () => {};
+
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
+      unsubUser();
+
+      if (user) {
+        unsubUser = onSnapshot(
+          doc(db, "users", user.uid),
+          (snap) => {
+            setUserStreak(snap.exists() ? snap.data().streak ?? 0 : 0);
+          },
+          () => setUserStreak(0)
+        );
+      } else {
+        setUserStreak(0);
+      }
     });
-    return () => unsub();
+
+    return () => {
+      unsubAuth();
+      unsubUser();
+    };
   }, []);
 
   useEffect(() => {
@@ -98,20 +243,63 @@ export default function VenueProfilePage({
     fetchVenue();
   }, [venueIdOrSlug]);
 
+  // Real-time slots με venueId + fallback venueName
   useEffect(() => {
     if (!venue) return;
 
-    const q = query(collection(db, "slots"), where("venueName", "==", venue.name));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list: SlotDeal[] = [];
-      snapshot.forEach((d) => {
-        list.push({ id: d.id, ...(d.data() as Omit<SlotDeal, "id">) });
-      });
-      setSlots(list);
-    });
+    const byIdMap = new Map<string, SlotDeal>();
+    const byNameMap = new Map<string, SlotDeal>();
 
-    return () => unsubscribe();
+    const syncMerged = () => {
+      const merged = new Map<string, SlotDeal>([...byNameMap, ...byIdMap]);
+      setRawSlots(Array.from(merged.values()));
+    };
+
+    const unsubById = onSnapshot(
+      query(collection(db, "slots"), where("venueId", "==", venue.id)),
+      (snapshot) => {
+        byIdMap.clear();
+        snapshot.forEach((d) => {
+          byIdMap.set(d.id, { id: d.id, ...(d.data() as Omit<SlotDeal, "id">) });
+        });
+        syncMerged();
+      }
+    );
+
+    const unsubByName = onSnapshot(
+      query(collection(db, "slots"), where("venueName", "==", venue.name)),
+      (snapshot) => {
+        byNameMap.clear();
+        snapshot.forEach((d) => {
+          byNameMap.set(d.id, { id: d.id, ...(d.data() as Omit<SlotDeal, "id">) });
+        });
+        syncMerged();
+      }
+    );
+
+    return () => {
+      unsubById();
+      unsubByName();
+    };
   }, [venue]);
+
+  // Φιλτράρισμα μόνο των σημερινών slots + σωστή διαθεσιμότητα + χρονολογική ταξινόμηση
+  const todaySlots = useMemo(() => {
+    const todayIso = getTodayIsoDate();
+    const todayGreekDay = getTodayGreekDayName();
+
+    return rawSlots
+      .filter((s) => isSlotActiveToday(s, todayIso, todayGreekDay))
+      .map((s) => ({
+        ...s,
+        availableTables: getSlotRemainingTables(s, todayIso),
+      }))
+      .sort(
+        (a, b) =>
+          timeToMinutes(a.timeWindow.split("-")[0] || "00:00") -
+          timeToMinutes(b.timeWindow.split("-")[0] || "00:00")
+      );
+  }, [rawSlots]);
 
   const handleBooking = async () => {
     if (!venue || !selectedSlot || selectedSlot.availableTables <= 0) return;
@@ -122,19 +310,54 @@ export default function VenueProfilePage({
       return;
     }
 
-    const quota = await checkConsumerTicketQuota(currentUser.uid);
-    if (!quota.canBook) {
-      alert(quota.reason);
-      // Εδώ μπορούμε να ανοίγουμε και Stripe Checkout για €3/μήνα
-      return;
-    }
-
     setIsSubmitting(true);
-    const cleanPrefix = venue.name.substring(0, 3).toUpperCase();
-    const code = `${cleanPrefix}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const todayDate = new Date().toLocaleDateString("el-GR");
 
     try {
+      const quota = await checkConsumerTicketQuota(currentUser.uid);
+      if (!quota.canBook) {
+        alert(
+          quota.reason ||
+            "Έφτασες το μηνιαίο όριο εισιτηρίων. Αναβάθμισε σε Απεριόριστα (€3/μήνα) από τις Ρυθμίσεις Λογαριασμού!"
+        );
+        router.push("/account");
+        return;
+      }
+
+      const todayIso = getTodayIsoDate();
+      const todayDate = new Date().toLocaleDateString("el-GR");
+
+      // Έλεγχος ορίου 3 ενεργών κρατήσεων/ημέρα & διπλής κράτησης στην ίδια ώρα
+      const qExisting = query(
+        collection(db, "bookings"),
+        where("customerId", "==", currentUser.uid),
+        where("date", "==", todayDate)
+      );
+      const snapExisting = await getDocs(qExisting);
+      const userTodayBookings = snapExisting.docs.map((d) => d.data());
+
+      const activeTodayCount = userTodayBookings.filter(
+        (b) => b.status === "confirmed"
+      ).length;
+      if (activeTodayCount >= 3) {
+        alert(
+          "Έχετε φτάσει το μέγιστο όριο (3 ενεργά tickets ανά ημέρα). Εξαργυρώστε ή ακυρώστε μία κράτηση για να συνεχίσετε."
+        );
+        return;
+      }
+
+      const hasConflict = userTodayBookings.some(
+        (b) =>
+          b.status === "confirmed" && b.timeWindow === selectedSlot.timeWindow
+      );
+      if (hasConflict) {
+        alert(
+          `Έχετε ήδη κράτηση για τη χρονοθυρίδα "${selectedSlot.timeWindow}".`
+        );
+        return;
+      }
+
+      const cleanPrefix = venue.name.substring(0, 3).toUpperCase();
+      const code = `${cleanPrefix}-${Math.floor(1000 + Math.random() * 9000)}`;
       const slotRef = doc(db, "slots", selectedSlot.id);
       const newBookingRef = doc(collection(db, "bookings"));
 
@@ -142,40 +365,57 @@ export default function VenueProfilePage({
         const slotSnap = await transaction.get(slotRef);
         if (!slotSnap.exists()) throw new Error("Το slot δεν υπάρχει πλέον!");
 
-        const currentTables = slotSnap.data().availableTables ?? 0;
-        if (currentTables <= 0) throw new Error("Εξαντλήθηκαν τα τραπέζια!");
+        const slotData = slotSnap.data();
+        const totalTables = slotData.totalTables ?? slotData.availableTables ?? 0;
+        const isRecurring = Boolean(
+          slotData.dayOfWeek && slotData.dayOfWeek !== "Σήμερα"
+        );
+
+        const bookedToday =
+          typeof slotData.dailyBookings?.[todayIso] === "number"
+            ? slotData.dailyBookings[todayIso]
+            : isRecurring
+            ? 0
+            : Math.max(0, totalTables - (slotData.availableTables ?? totalTables));
+
+        if (bookedToday >= totalTables) {
+          throw new Error("Εξαντλήθηκαν τα τραπέζια!");
+        }
+
+        const nextBooked = bookedToday + 1;
+        const nextAvailable = Math.max(0, totalTables - nextBooked);
 
         transaction.update(slotRef, {
-          availableTables: currentTables - 1,
+          [`dailyBookings.${todayIso}`]: nextBooked,
+          ...(!isRecurring ? { availableTables: nextAvailable } : {}),
         });
 
         transaction.set(newBookingRef, {
           ticketCode: code,
+          venueId: venue.id,
           venueName: venue.name,
+          slotId: selectedSlot.id,
           timeWindow: selectedSlot.timeWindow,
           discount: selectedSlot.discount,
           partySize,
           date: todayDate,
-          venueId: venue.id,
-          slotId: selectedSlot.id,
+          isoDate: todayIso,
           status: "confirmed",
           customerId: currentUser.uid,
           customerEmail: currentUser.email,
+          customerName:
+            currentUser.displayName || currentUser.email || "Πελάτης",
           createdAt: serverTimestamp(),
         });
       });
-
-      const stored = localStorage.getItem("Boost Out_tickets");
-      const existing = stored ? JSON.parse(stored) : [];
-      if (!existing.includes(code)) {
-        localStorage.setItem("Boost Out_tickets", JSON.stringify([code, ...existing]));
-      }
 
       setBookingSuccessCode(code);
       setSelectedSlot(null);
     } catch (err) {
       console.error(err);
-      alert("Παρουσιάστηκε σφάλμα κατά την κράτηση.");
+      const msg =
+        err instanceof Error ? err.message : "Παρουσιάστηκε σφάλμα κατά την κράτηση.";
+      alert(msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -189,11 +429,10 @@ export default function VenueProfilePage({
     );
   }
 
-  if (
-    !venue ||
-    venue.isPublished === false ||
-    venue.subscriptionStatus === "past_due"
-  ) {
+  const effectiveSubStatus =
+    venue?.subscription?.status || venue?.subscriptionStatus || "active";
+
+  if (!venue || venue.isPublished === false || effectiveSubStatus === "past_due") {
     return (
       <div className="min-h-screen bg-surface text-text-main flex flex-col items-center justify-center p-6 space-y-4">
         <h1 className="text-2xl font-bold">Το κατάστημα δεν είναι διαθέσιμο</h1>
@@ -307,39 +546,27 @@ export default function VenueProfilePage({
 
         <section className="space-y-4">
           <div className="flex justify-between items-center">
-            <h2 className="text-xl font-bold text-text-main">Διαθέσιμα Happy Hour Slots</h2>
-            <span className="text-xs text-text-muted">{slots.length} διαθέσιμα</span>
+            <h2 className="text-xl font-bold text-text-main">
+              Διαθέσιμα Happy Hour Slots (Σήμερα)
+            </h2>
+            <span className="text-xs text-text-muted">
+              {todaySlots.length} διαθέσιμα
+            </span>
           </div>
 
-          {slots.length === 0 ? (
+          {todaySlots.length === 0 ? (
             <div className="p-8 bg-card border border-border-theme rounded-3xl text-center text-xs text-text-muted">
-              Δεν υπάρχουν ενεργές προσφορές για αυτό το κατάστημα αυτή τη στιγμή.
+              Δεν υπάρχουν ενεργές προσφορές για σήμερα σε αυτό το κατάστημα.
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {slots.map((s) => (
-                <div
+              {todaySlots.map((s) => (
+                <VenueSlotCard
                   key={s.id}
-                  className="bg-card border border-border-theme p-5 rounded-2xl flex flex-col justify-between space-y-3 shadow-sm hover:border-brand transition"
-                >
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <div className="text-base font-bold text-text-main">{s.timeWindow}</div>
-                      <div className="text-sm text-brand-text font-bold">{s.discount}</div>
-                    </div>
-                    <span className="text-xs bg-subtle text-text-main font-medium px-2.5 py-1 rounded-lg border border-border-theme">
-                      {s.availableTables} τραπέζια
-                    </span>
-                  </div>
-
-                  <button
-                    disabled={s.availableTables <= 0}
-                    onClick={() => setSelectedSlot(s)}
-                    className="w-full py-2 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-xs transition disabled:opacity-40 shadow-sm cursor-pointer"
-                  >
-                    {s.availableTables > 0 ? "Κράτηση Θέσης" : "Εξαντλήθηκε"}
-                  </button>
-                </div>
+                  slot={s}
+                  userStreak={userStreak}
+                  onSelect={() => setSelectedSlot(s)}
+                />
               ))}
             </div>
           )}
@@ -347,7 +574,9 @@ export default function VenueProfilePage({
 
         {venue.highlights && venue.highlights.length > 0 && (
           <section className="bg-card border border-border-theme p-6 rounded-3xl space-y-3 shadow-sm">
-            <h3 className="text-base font-bold text-text-main">Δημοφιλή Πιάτα & Επιλογές</h3>
+            <h3 className="text-base font-bold text-text-main">
+              Δημοφιλή Πιάτα & Επιλογές
+            </h3>
             <div className="flex flex-wrap gap-2 pt-1">
               {venue.highlights.map((item) => (
                 <span
@@ -365,14 +594,20 @@ export default function VenueProfilePage({
       {selectedSlot && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="bg-card border border-border-theme p-6 rounded-3xl max-w-sm w-full space-y-4 shadow-2xl">
-            <h3 className="font-bold text-lg text-text-main">Επιβεβαίωση Κράτησης</h3>
+            <h3 className="font-bold text-lg text-text-main">
+              Επιβεβαίωση Κράτησης
+            </h3>
             <p className="text-sm text-text-muted">
               {venue.name} ({selectedSlot.timeWindow})
             </p>
-            <div className="text-xs text-brand-text font-bold">{selectedSlot.discount}</div>
+            <div className="text-xs text-brand-text font-bold">
+              {selectedSlot.discount}
+            </div>
 
             <div>
-              <label className="block text-xs text-text-muted mb-1">Αριθμός Ατόμων:</label>
+              <label className="block text-xs text-text-muted mb-1">
+                Αριθμός Ατόμων:
+              </label>
               <select
                 value={partySize}
                 onChange={(e) => setPartySize(Number(e.target.value))}
