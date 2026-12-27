@@ -1,21 +1,49 @@
 import { NextResponse } from "next/server";
 import { stripe } from "@/lib/stripe";
+import { SUBSCRIPTION_PLANS, SubscriptionPlanId } from "@/lib/plans";
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { merchantId, merchantEmail, venueName, monthlyPrice = 49 } = body;
+    const {
+      merchantId,
+      merchantEmail,
+      venueId,
+      venueName,
+      planId = "monthly",
+    } = body as {
+      merchantId?: string;
+      merchantEmail?: string;
+      venueId?: string;
+      venueName?: string;
+      planId?: SubscriptionPlanId;
+    };
 
     if (!merchantId) {
       return NextResponse.json(
-        { error: "Λείπει το αναγνωριστικό καταστήματος (merchantId)." },
+        { error: "Λείπει το αναγνωριστικό συνεργάτη (merchantId)." },
         { status: 400 }
       );
     }
 
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+    // Ασφαλής ανάγνωση τιμής από server (ποτέ από τον client)
+    const selectedPlan =
+      planId === "annual_12m"
+        ? SUBSCRIPTION_PLANS.annual_12m
+        : SUBSCRIPTION_PLANS.monthly;
 
-    // Δημιουργία συνεδρίας Checkout για επαναλαμβανόμενη μηνιαία χρέωση
+    const appUrl = (
+      process.env.NEXT_PUBLIC_APP_URL || "https://boostout.estelo.eu"
+    ).replace(/\/$/, "");
+
+    const meta = {
+      type: "merchant_venue",
+      merchantId,
+      venueId: venueId || "",
+      venueName: venueName || "",
+      planId: selectedPlan.id,
+    };
+
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
       customer_email: merchantEmail || undefined,
@@ -25,25 +53,19 @@ export async function POST(request: Request) {
             currency: "eur",
             product_data: {
               name: `Boost Out Business - ${venueName || "Συνδρομή Καταστήματος"}`,
-              description: "Μηνιαία συνδρομή προβολής, κρατήσεων & 1-Tap κονσόλας Boost Out.",
+              description: selectedPlan.description,
             },
-            unit_amount: Math.round(monthlyPrice * 100), // σε λεπτά του ευρώ (49€ = 4900)
+            unit_amount: selectedPlan.stripeUnitAmount ?? 999,
             recurring: {
-              interval: "month",
+              interval: selectedPlan.stripeInterval ?? "month",
             },
           },
           quantity: 1,
         },
       ],
-      metadata: {
-        merchantId,
-        venueName: venueName || "",
-      },
+      metadata: meta,
       subscription_data: {
-        metadata: {
-          merchantId,
-          venueName: venueName || "",
-        },
+        metadata: meta,
       },
       success_url: `${appUrl}/merchant?subscription=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${appUrl}/merchant?subscription=cancelled`,
@@ -52,7 +74,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ url: session.url });
   } catch (error: unknown) {
     console.error("Stripe Checkout Error:", error);
-    const msg = error instanceof Error ? error.message : "Σφάλμα δημιουργίας πληρωμής.";
+    const msg =
+      error instanceof Error ? error.message : "Σφάλμα δημιουργίας πληρωμής.";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

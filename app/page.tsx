@@ -1,165 +1,688 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import { BoostOutLogo } from "@/components/BoostOutLogo";
+import { QRCodeSVG } from "qrcode.react";
 
-type StepRole = "all" | "merchant" | "consumer";
-
-const STEPS = [
-  { num: 1, role: "merchant", title: "Διαθέσιμα τραπέζια", desc: "Το εστιατόριο, καφέ ή μπαρ διαπιστώνει κενή δυναμικότητα σε συγκεκριμένες ώρες της ημέρας." },
-  { num: 2, role: "merchant", title: "Ενεργοποίηση προσφοράς", desc: "Δημιουργεί προσωρινή έκπτωση (π.χ. -30%), ορίζει διαθέσιμα τραπέζια και χρονικό παράθυρο με 2 κλικ." },
-  { num: 3, role: "consumer", title: "Ανακάλυψη κοντά του", desc: "Βλέπει live pins (-20%, -30%, -40%) σε Map View ή List View σε ακτίνα 1km–15km." },
-  { num: 4, role: "consumer", title: "Δέσμευση Deal", desc: "Anonymous Deal Reservation: επιλέγει μόνο αριθμό ατόμων & ώρα άφιξης, χωρίς ονοματεπώνυμο ή τηλέφωνο." },
-  { num: 5, role: "merchant", title: "Άμεση ενημέρωση", desc: "Το κατάστημα λαμβάνει ειδοποίηση για το νέο deal και ενημερώνεται αυτόματα η χωρητικότητα." },
-  { num: 6, role: "consumer", title: "Προσέλευση στον χώρο", desc: "Ο χρήστης επισκέπτεται το κατάστημα εντός του επιλεγμένου χρονικού παραθύρου." },
-  { num: 7, role: "consumer", title: "Επίδειξη QR & Κωδικού", desc: "Επιδεικνύει τον QR κωδικό καθώς και τον μοναδικό 6-ψήφιο κωδικό που εκδόθηκε." },
-  { num: 8, role: "merchant", title: "Επιβεβαίωση & Έκπτωση", desc: "Το κατάστημα επιβεβαιώνει άμεσα μέσω QR ή κωδικού και εφαρμόζει την έκπτωση στον λογαριασμό.", highlight: true },
-] as const;
+const TICKER_ITEMS = [
+  { text: "☕ Πρωινός καφές", badge: "έως -50%" },
+  { text: "🥐 Brunch", badge: "έως -50%" },
+  { text: "🍝 Μεσημεριανό", badge: "έως -50%" },
+  { text: "🍣 Sushi", badge: "έως -50%" },
+  { text: "🍷 Ποτό το απόγευμα", badge: "έως -50%" },
+  { text: "🍸 Κοκτέιλ", badge: "έως -50%" },
+  { text: "🍕 Πίτσα με την παρέα", badge: "έως -50%" },
+  { text: "🏪 Έχεις μαγαζί; Γίνε από τα πρώτα", badge: "6 μήνες δωρεάν" },
+];
 
 export default function BoostOutLandingPage() {
-  const [mockupCode, setMockupCode] = useState("583214");
-  const [stepFilter, setStepFilter] = useState<StepRole>("all");
-  const [pricingTab, setPricingTab] = useState<"consumer" | "merchant">("consumer");
+  const [faqTab, setFaqTab] = useState<"c" | "b">("c");
+  const [signupModalOpen, setSignupModalOpen] = useState(false);
+  const trackRef = useRef<HTMLDivElement | null>(null);
 
-  // Υπολογιστής Εξοικονόμησης
-  const [billAmount, setBillAmount] = useState(60);
-  const [discountPercent, setDiscountPercent] = useState(30);
+  // Κυλιόμενη μπάρα προσφορών που επιταχύνει με το scroll
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
 
-  const savedAmount = billAmount * (discountPercent / 100);
-  const finalAmount = billAmount - savedAmount;
-  const formatEuro = (val: number) => `€${val.toFixed(2).replace(".", ",")}`;
+    let x = 0;
+    let boost = 0;
+    let lastY = window.scrollY;
+    let rafId = 0;
 
-  const regenerateCode = () => {
-    setMockupCode(String(Math.floor(100000 + Math.random() * 900000)));
-  };
+    const onScroll = () => {
+      boost += Math.abs(window.scrollY - lastY) * 0.6;
+      lastY = window.scrollY;
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+
+    const step = () => {
+      x -= 0.6 + boost;
+      boost *= 0.9;
+      const half = track.scrollWidth / 2;
+      if (half > 0 && -x >= half) {
+        x += half;
+      }
+      track.style.transform = `translateX(${x}px)`;
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  const appOrigin =
+    process.env.NEXT_PUBLIC_APP_URL || "https://boostout.estelo.eu";
 
   return (
-    <div className="min-h-screen bg-[#09090B] text-white antialiased selection:bg-orange-500 selection:text-white">
-      {/* HEADER */}
-      <header className="sticky top-0 z-50 bg-[#09090B]/95 backdrop-blur-md border-b border-zinc-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
-          <Link href="/">
-            <BoostOutLogo />
+    <div className="min-h-screen bg-[#09090B] text-[#FAFAFA] antialiased selection:bg-[#FE6E00] selection:text-[#09090B] scroll-smooth">
+      {/* 1. ΜΕΝΟΥ */}
+      <nav className="sticky top-0 z-20 bg-[#09090B]/85 backdrop-blur-md border-b border-[#27272A]">
+        <div className="max-w-[1180px] mx-auto px-[18px] md:px-7 h-[88px] flex items-center gap-3 md:gap-7">
+          <Link href="/" className="shrink-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo.png"
+              alt="Boost Out · Eat · Drink · Save"
+              className="h-[60px] md:h-[74px] w-auto rounded-[10px] block"
+            />
           </Link>
 
-          <nav className="hidden lg:flex items-center space-x-8 text-sm font-medium text-zinc-300">
-            <a href="#how-it-works" className="hover:text-orange-500 transition">Πώς λειτουργεί</a>
-            <a href="#pricing" className="hover:text-orange-500 transition">Τιμολόγηση</a>
-            <a href="#simulator" className="hover:text-orange-500 transition">Υπολογιστής</a>
-          </nav>
+          <div className="hidden lg:flex items-center gap-[26px] text-[15px] text-[#A1A1AA] pl-6 border-l border-[#27272A]">
+            <Link href="/explore" className="hover:text-[#FAFAFA] transition">
+              Προσφορές
+            </Link>
+            <a href="#how" className="hover:text-[#FAFAFA] transition">
+              Πώς λειτουργεί
+            </a>
+            <a href="#faq" className="hover:text-[#FAFAFA] transition">
+              Συχνές ερωτήσεις
+            </a>
+          </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="ml-auto flex items-center gap-2.5">
             <Link
-              href="/login"
-              className="px-4 py-2 text-xs sm:text-sm font-semibold text-zinc-200 hover:text-white bg-zinc-900 border border-zinc-800 rounded-xl transition"
+              href="/merchant/apply"
+              className="hidden md:inline-block px-6 py-3 rounded-full border border-[#27272A] hover:border-[#FE6E00] text-[#FAFAFA] font-bold text-[14px] tracking-[0.04em] uppercase transition"
             >
-              Σύνδεση
+              Για επιχειρήσεις
             </Link>
             <Link
               href="/explore"
-              className="px-4 py-2 text-xs sm:text-sm font-bold text-white bg-orange-500 hover:bg-orange-600 rounded-xl shadow-lg shadow-orange-500/20 transition"
+              className="inline-block px-3.5 py-2.5 md:px-6 md:py-3 rounded-full bg-[#FE6E00] hover:bg-[#F05100] text-[#09090B] font-bold text-[12px] md:text-[14px] tracking-[0.04em] uppercase transition"
             >
-              Δες Προσφορές →
+              Άνοιξε την εφαρμογή
             </Link>
+          </div>
+        </div>
+      </nav>
+
+      {/* 2. ΚΕΝΤΡΙΚΟ ΜΗΝΥΜΑ (HERO) */}
+      <header className="pt-16 md:pt-20 pb-10">
+        <div className="max-w-[1180px] mx-auto px-[18px] md:px-7 grid grid-cols-1 lg:grid-cols-[1.05fr_1fr] gap-12 lg:gap-14 items-center">
+          <div className="min-w-0">
+            <span className="inline-block text-[#FF8B1A] bg-[#FE6E00]/15 border border-[#FE6E00]/35 px-3.5 py-1.5 rounded-full text-[12px] font-bold tracking-[0.08em] uppercase">
+              Eat · Drink · Save
+            </span>
+
+            <h1 className="mt-[22px] text-[44px] sm:text-[52px] lg:text-[68px] leading-[1.02] font-medium tracking-[-0.03em]">
+              Βγες πιο συχνά
+              <br />
+              <em className="not-italic text-[#FE6E00]">Πλήρωσε λιγότερο</em>
+            </h1>
+
+            <p className="mt-6 mb-8 text-[17px] md:text-[20px] text-[#D4D4D8] max-w-[520px] leading-relaxed">
+              Έως 50% έκπτωση στον λογαριασμό σε εστιατόρια, καφέ και μπαρ της
+              πόλης σου.
+            </p>
+
+            <div className="flex items-center gap-7 flex-wrap">
+              <div>
+                <Link
+                  href="/explore"
+                  className="inline-block px-6 py-3 rounded-full bg-[#FE6E00] hover:bg-[#F05100] text-[#09090B] font-bold text-[14px] tracking-[0.04em] uppercase transition"
+                >
+                  Ξεκίνα δωρεάν
+                </Link>
+
+                <div className="flex gap-3 mt-[18px] flex-wrap">
+                  <Link
+                    href="/explore"
+                    className="border border-[#27272A] hover:border-[#FE6E00] bg-black rounded-[10px] px-3.5 py-[7px] text-[12px] leading-[1.2] text-[#A1A1AA] whitespace-nowrap transition"
+                  >
+                    Σύντομα στο
+                    <b className="block text-white text-[15px]">App Store</b>
+                  </Link>
+                  <Link
+                    href="/explore"
+                    className="border border-[#27272A] hover:border-[#FE6E00] bg-black rounded-[10px] px-3.5 py-[7px] text-[12px] leading-[1.2] text-[#A1A1AA] whitespace-nowrap transition"
+                  >
+                    Σύντομα στο
+                    <b className="block text-white text-[15px]">Google Play</b>
+                  </Link>
+                </div>
+              </div>
+
+              <div className="hidden lg:flex items-center gap-3.5 border border-[#FE6E00]/45 bg-[#18181B] rounded-[18px] p-3 pr-4">
+                <div className="bg-white rounded-[10px] p-1.5 leading-none">
+                  <QRCodeSVG
+                    value={`${appOrigin.replace(/\/$/, "")}/explore`}
+                    size={96}
+                    bgColor="#ffffff"
+                    fgColor="#000000"
+                  />
+                </div>
+                <p className="m-0 text-[14px] text-[#D4D4D8] max-w-[125px] leading-[1.35]">
+                  <b className="text-[#FF8B1A] block">Σκάναρε με το κινητό</b>
+                  και άνοιξε την εφαρμογή
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="relative">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="https://images.unsplash.com/photo-1600891964599-f61ba0e24092?auto=format&fit=crop&w=1000&q=80"
+              alt="Τραπέζι γεμάτο πιάτα για παρέα"
+              className="w-full aspect-square object-cover rounded-[28px] block"
+            />
+            <div className="absolute left-3 top-3 lg:-left-11 lg:top-10 bg-white text-[#111] rounded-2xl px-[18px] py-4 shadow-[0_20px_50px_rgba(0,0,0,0.5)] min-w-[170px]">
+              <small className="text-[13px] block">Κέρδισες</small>
+              <div className="text-[38px] font-medium leading-tight my-0.5 mb-1.5">
+                €18
+              </div>
+              <span className="inline-block bg-[#FFE7D1] text-[#B33F00] font-bold text-[13px] px-2 py-0.5 rounded-md">
+                -30%
+              </span>
+              <span className="text-[13px] text-[#71717A] ml-1.5">
+                λογαριασμός €60
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* TICKER */}
+        <div className="border-y border-[#27272A] overflow-hidden py-[18px] mt-10">
+          <div
+            ref={trackRef}
+            className="flex gap-11 whitespace-nowrap w-max will-change-transform"
+          >
+            {[...TICKER_ITEMS, ...TICKER_ITEMS].map((item, idx) => (
+              <span key={idx} className="text-[#D4D4D8] text-[17px]">
+                {item.text}
+                <b className="text-[#FE6E00] ml-2">{item.badge}</b>
+              </span>
+            ))}
           </div>
         </div>
       </header>
 
-      {/* HERO SECTION */}
-      <section className="relative py-20 lg:py-28 border-b border-zinc-800 overflow-hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-          <div className="lg:col-span-7 text-center lg:text-left">
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-zinc-900 border border-orange-500/40 text-orange-400 text-xs font-semibold mb-6">
-              <span className="w-2 h-2 rounded-full bg-orange-500 animate-ping" />
-              <span>Eat · Drink · Save • Off-Peak Discounts</span>
-            </div>
-
-            <h1 className="font-black text-4xl sm:text-5xl lg:text-[54px] leading-[1.12] tracking-tight mb-6">
-              Δυναμικές εκπτώσεις σε{" "}
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-orange-500 to-orange-300">
-                πραγματικό χρόνο
-              </span>{" "}
-              για εστιατόρια, καφέ &amp; μπαρ.
-            </h1>
-
-            <p className="text-base sm:text-lg text-zinc-300 leading-relaxed mb-8 max-w-2xl mx-auto lg:mx-0">
-              Το <strong className="text-white">Boost Out</strong> συνδέει άμεσα καταστήματα που διαθέτουν κενά τραπέζια συγκεκριμένες ώρες με καταναλωτές κοντά τους, προσφέροντας ανώνυμες, στιγμιαίες εκπτώσεις με QR κωδικό &amp; μοναδικό κωδικό.
+      {/* 3. ΠΩΣ ΛΕΙΤΟΥΡΓΕΙ */}
+      <section id="how" className="py-16">
+        <div className="max-w-[1180px] mx-auto px-[18px] md:px-7">
+          <div className="text-center mb-14">
+            <span className="inline-block text-[#FF8B1A] bg-[#FE6E00]/15 border border-[#FE6E00]/35 px-3.5 py-1.5 rounded-full text-[12px] font-bold tracking-[0.08em] uppercase">
+              Πώς λειτουργεί
+            </span>
+            <h2 className="mt-[18px] mb-3.5 mx-auto max-w-[760px] text-[30px] md:text-[36px] leading-[1.12] font-semibold tracking-[-0.02em]">
+              Ολοκλήρωσε την κράτησή σου και πάρε την έκπτωσή σου σε μόλις
+              3&nbsp;βήματα
+            </h2>
+            <p className="text-[#A1A1AA] text-[16px]">
+              Χωρίς κουπόνια, χωρίς τηλεφωνήματα.
             </p>
+          </div>
 
-            <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 mb-8">
-              <Link
-                href="/explore"
-                className="w-full sm:w-auto px-7 py-4 text-sm sm:text-base font-bold text-white bg-orange-500 hover:bg-orange-600 rounded-2xl shadow-lg shadow-orange-500/25 transition text-center"
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {/* Βήμα 1 */}
+            <div className="bg-[#18181B] border border-[#27272A] rounded-3xl overflow-hidden">
+              <div
+                className="h-[230px] overflow-hidden leading-none"
+                role="img"
+                aria-label="Χάρτης με προσφορές κοντά σου"
               >
-                🍽️ Για Καταναλωτές (Δες Live Deals)
-              </Link>
-              <Link
-                href="/merchant/apply"
-                className="w-full sm:w-auto px-7 py-4 text-sm sm:text-base font-bold text-white bg-zinc-900 hover:bg-zinc-800 border-2 border-orange-500/40 rounded-2xl transition text-center"
-              >
-                🏪 Για Επιχειρήσεις (6 Μήνες Δωρεάν)
-              </Link>
+                <svg
+                  viewBox="0 0 400 230"
+                  preserveAspectRatio="xMidYMid slice"
+                  className="w-full h-[230px]"
+                >
+                  <rect width="400" height="230" fill="#141417" />
+                  <path
+                    d="M-10 60 C80 70 140 30 230 50 S360 90 410 70"
+                    stroke="#26262B"
+                    strokeWidth="14"
+                    fill="none"
+                  />
+                  <path
+                    d="M-10 170 C90 150 170 190 260 165 S370 140 410 160"
+                    stroke="#26262B"
+                    strokeWidth="10"
+                    fill="none"
+                  />
+                  <path
+                    d="M120 -10 C110 60 150 120 130 240"
+                    stroke="#26262B"
+                    strokeWidth="10"
+                    fill="none"
+                  />
+                  <path
+                    d="M290 -10 C300 70 260 150 300 240"
+                    stroke="#26262B"
+                    strokeWidth="8"
+                    fill="none"
+                  />
+                  <path
+                    d="M0 110 L400 120 M60 0 L40 230 M210 0 L220 230 M350 0 L360 230"
+                    stroke="#1E1E22"
+                    strokeWidth="4"
+                  />
+                  <circle
+                    cx="200"
+                    cy="125"
+                    r="46"
+                    fill="rgba(254,110,0,.08)"
+                    stroke="rgba(254,110,0,.35)"
+                    strokeDasharray="4 4"
+                  />
+                  <circle
+                    cx="200"
+                    cy="125"
+                    r="7"
+                    fill="#3B82F6"
+                    stroke="#fff"
+                    strokeWidth="3"
+                  />
+                  <g
+                    fontFamily="-apple-system,Segoe UI,Roboto,Arial,sans-serif"
+                    fontWeight="800"
+                    fontSize="13"
+                    textAnchor="middle"
+                  >
+                    <g transform="translate(95,70)">
+                      <rect x="-26" y="-34" width="52" height="24" rx="12" fill="#FE6E00" />
+                      <text y="-17" fill="#09090B">-30%</text>
+                      <path d="M0 0 L-7 -11 L7 -11Z" fill="#FE6E00" />
+                    </g>
+                    <g transform="translate(265,95)">
+                      <rect x="-26" y="-34" width="52" height="24" rx="12" fill="#FE6E00" />
+                      <text y="-17" fill="#09090B">-40%</text>
+                      <path d="M0 0 L-7 -11 L7 -11Z" fill="#FE6E00" />
+                    </g>
+                    <g transform="translate(170,195)">
+                      <rect x="-26" y="-34" width="52" height="24" rx="12" fill="#FE6E00" />
+                      <text y="-17" fill="#09090B">-20%</text>
+                      <path d="M0 0 L-7 -11 L7 -11Z" fill="#FE6E00" />
+                    </g>
+                    <g transform="translate(340,190)">
+                      <rect x="-26" y="-34" width="52" height="24" rx="12" fill="#FF8B1A" />
+                      <text y="-17" fill="#09090B">-50%</text>
+                      <path d="M0 0 L-7 -11 L7 -11Z" fill="#FF8B1A" />
+                    </g>
+                  </g>
+                </svg>
+              </div>
+              <div className="p-6">
+                <div className="w-[34px] h-[34px] rounded-[10px] bg-[#FE6E00] text-[#09090B] grid place-items-center font-extrabold mb-3.5">
+                  1
+                </div>
+                <h3 className="text-[21px] font-semibold mb-1.5">
+                  Βρες προσφορά
+                </h3>
+                <p className="text-[#A1A1AA]">
+                  Δες στον χάρτη ή στη λίστα τα μαγαζιά κοντά σου με live
+                  εκπτώσεις έως και 50%.
+                </p>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 text-xs sm:text-sm text-zinc-400 font-medium">
-              <span>🛡️ 100% Ανώνυμη Δέσμευση</span>
-              <span>📱 QR + Μοναδικός Κωδικός</span>
-              <span>⚡ Άμεση Επιβεβαίωση</span>
+            {/* Βήμα 2 */}
+            <div className="bg-[#18181B] border border-[#27272A] rounded-3xl overflow-hidden">
+              <div
+                className="h-[230px] overflow-hidden leading-none"
+                role="img"
+                aria-label="Κράτηση στο κινητό με QR και κωδικό"
+              >
+                <svg
+                  viewBox="0 0 400 230"
+                  preserveAspectRatio="xMidYMid slice"
+                  className="w-full h-[230px]"
+                  fontFamily="-apple-system,Segoe UI,Roboto,Arial,sans-serif"
+                >
+                  <rect width="400" height="230" fill="#141417" />
+                  <circle cx="200" cy="120" r="120" fill="rgba(254,110,0,.06)" />
+                  <rect
+                    x="130"
+                    y="20"
+                    width="140"
+                    height="240"
+                    rx="22"
+                    fill="#09090B"
+                    stroke="#3F3F46"
+                    strokeWidth="2"
+                  />
+                  <rect x="182" y="28" width="36" height="6" rx="3" fill="#27272A" />
+                  <text x="145" y="58" fill="#A1A1AA" fontSize="10">
+                    Κράτηση
+                  </text>
+                  <rect x="214" y="47" width="44" height="16" rx="8" fill="#FE6E00" />
+                  <text
+                    x="236"
+                    y="59"
+                    fill="#09090B"
+                    fontSize="9"
+                    fontWeight="800"
+                    textAnchor="middle"
+                  >
+                    -30%
+                  </text>
+                  <text x="145" y="80" fill="#FAFAFA" fontSize="12" fontWeight="700">
+                    2 άτομα · 20:30
+                  </text>
+                  <rect x="160" y="88" width="80" height="80" rx="8" fill="#FAFAFA" />
+                  <rect x="179" y="96" width="9" height="9" fill="#09090B" />
+                  <rect x="190" y="96" width="9" height="9" fill="#09090B" />
+                  <rect x="201" y="96" width="9" height="9" fill="#09090B" />
+                  <rect x="212" y="96" width="9" height="9" fill="#09090B" />
+                  <rect x="168" y="107" width="9" height="9" fill="#09090B" />
+                  <rect x="179" y="107" width="9" height="9" fill="#09090B" />
+                  <rect x="190" y="107" width="9" height="9" fill="#09090B" />
+                  <rect x="201" y="107" width="9" height="9" fill="#09090B" />
+                  <rect x="223" y="107" width="9" height="9" fill="#09090B" />
+                  <rect x="168" y="118" width="9" height="9" fill="#09090B" />
+                  <rect x="179" y="118" width="9" height="9" fill="#09090B" />
+                  <rect x="190" y="118" width="9" height="9" fill="#09090B" />
+                  <rect x="212" y="118" width="9" height="9" fill="#09090B" />
+                  <rect x="223" y="118" width="9" height="9" fill="#09090B" />
+                  <rect x="168" y="129" width="9" height="9" fill="#09090B" />
+                  <rect x="179" y="129" width="9" height="9" fill="#09090B" />
+                  <rect x="201" y="129" width="9" height="9" fill="#09090B" />
+                  <rect x="212" y="129" width="9" height="9" fill="#09090B" />
+                  <rect x="223" y="129" width="9" height="9" fill="#09090B" />
+                  <rect x="168" y="140" width="9" height="9" fill="#09090B" />
+                  <rect x="190" y="140" width="9" height="9" fill="#09090B" />
+                  <rect x="201" y="140" width="9" height="9" fill="#09090B" />
+                  <rect x="212" y="140" width="9" height="9" fill="#09090B" />
+                  <rect x="223" y="140" width="9" height="9" fill="#09090B" />
+                  <rect x="179" y="151" width="9" height="9" fill="#09090B" />
+                  <rect x="190" y="151" width="9" height="9" fill="#09090B" />
+                  <rect x="201" y="151" width="9" height="9" fill="#09090B" />
+                  <rect x="212" y="151" width="9" height="9" fill="#09090B" />
+                  <text
+                    x="200"
+                    y="196"
+                    fill="#FAFAFA"
+                    fontSize="18"
+                    fontWeight="800"
+                    textAnchor="middle"
+                    letterSpacing="4"
+                  >
+                    583214
+                  </text>
+                </svg>
+              </div>
+              <div className="p-6">
+                <div className="w-[34px] h-[34px] rounded-[10px] bg-[#FE6E00] text-[#09090B] grid place-items-center font-extrabold mb-3.5">
+                  2
+                </div>
+                <h3 className="text-[21px] font-semibold mb-1.5">
+                  Κράτησε διακριτικά
+                </h3>
+                <p className="text-[#A1A1AA]">
+                  Διαλέγεις μόνο άτομα και ώρα. Το μαγαζί δεν βλέπει το όνομα ή
+                  το τηλέφωνό σου. Παίρνεις QR και 6ψήφιο κωδικό.
+                </p>
+              </div>
+            </div>
+
+            {/* Βήμα 3 */}
+            <div className="bg-[#18181B] border border-[#27272A] rounded-3xl overflow-hidden">
+              <div
+                className="h-[230px] overflow-hidden leading-none"
+                role="img"
+                aria-label="Απόδειξη με την έκπτωση"
+              >
+                <svg
+                  viewBox="0 0 400 230"
+                  preserveAspectRatio="xMidYMid slice"
+                  className="w-full h-[230px]"
+                  fontFamily="-apple-system,Segoe UI,Roboto,Arial,sans-serif"
+                >
+                  <rect width="400" height="230" fill="#141417" />
+                  <circle cx="200" cy="120" r="120" fill="rgba(254,110,0,.06)" />
+                  <path
+                    d="M110 22 H290 V200 l-10 8 -10 -8 -10 8 -10 -8 -10 8 -10 -8 -10 8 -10 -8 -10 8 -10 -8 -10 8 -10 -8 -10 8 -10 -8 -10 8 -10 -8 -10 8 -10 -8Z"
+                    fill="#FAFAFA"
+                  />
+                  <text
+                    x="200"
+                    y="48"
+                    fill="#09090B"
+                    fontSize="12"
+                    fontWeight="800"
+                    textAnchor="middle"
+                  >
+                    ΛΟΓΑΡΙΑΣΜΟΣ
+                  </text>
+                  <line
+                    x1="124"
+                    y1="60"
+                    x2="276"
+                    y2="60"
+                    stroke="#D4D4D8"
+                    strokeDasharray="3 3"
+                  />
+                  <text x="124" y="82" fill="#52525B" fontSize="11">
+                    Σύνολο
+                  </text>
+                  <text
+                    x="276"
+                    y="82"
+                    fill="#52525B"
+                    fontSize="11"
+                    textAnchor="end"
+                  >
+                    €60,00
+                  </text>
+                  <text
+                    x="124"
+                    y="104"
+                    fill="#F05100"
+                    fontSize="11"
+                    fontWeight="700"
+                  >
+                    Έκπτωση -30%
+                  </text>
+                  <text
+                    x="276"
+                    y="104"
+                    fill="#F05100"
+                    fontSize="11"
+                    fontWeight="700"
+                    textAnchor="end"
+                  >
+                    -€18,00
+                  </text>
+                  <line
+                    x1="124"
+                    y1="118"
+                    x2="276"
+                    y2="118"
+                    stroke="#D4D4D8"
+                    strokeDasharray="3 3"
+                  />
+                  <text
+                    x="124"
+                    y="142"
+                    fill="#09090B"
+                    fontSize="12"
+                    fontWeight="800"
+                  >
+                    Πληρώνεις
+                  </text>
+                  <text
+                    x="276"
+                    y="142"
+                    fill="#09090B"
+                    fontSize="15"
+                    fontWeight="800"
+                    textAnchor="end"
+                  >
+                    €42,00
+                  </text>
+                  <rect x="140" y="158" width="120" height="24" rx="12" fill="#FE6E00" />
+                  <text
+                    x="200"
+                    y="174"
+                    fill="#09090B"
+                    fontSize="11"
+                    fontWeight="800"
+                    textAnchor="middle"
+                  >
+                    ✓ Επιβεβαιώθηκε
+                  </text>
+                </svg>
+              </div>
+              <div className="p-6">
+                <div className="w-[34px] h-[34px] rounded-[10px] bg-[#FE6E00] text-[#09090B] grid place-items-center font-extrabold mb-3.5">
+                  3
+                </div>
+                <h3 className="text-[21px] font-semibold mb-1.5">
+                  Απόλαυσε και κέρδισε
+                </h3>
+                <p className="text-[#A1A1AA]">
+                  Δείχνεις τον κωδικό στο μαγαζί και η έκπτωση μπαίνει κατευθείαν
+                  στον λογαριασμό σου.
+                </p>
+              </div>
             </div>
           </div>
 
-          {/* LIVE PHONE MOCKUP */}
-          <div className="lg:col-span-5 flex justify-center">
-            <div className="w-full max-w-[330px] bg-zinc-900 rounded-[40px] p-3.5 border-2 border-orange-500/40 shadow-2xl">
-              <div className="bg-[#111114] rounded-[30px] overflow-hidden border border-zinc-800">
-                <div className="bg-[#09090B] px-5 py-4 border-b border-zinc-800 flex items-center justify-between">
-                  <span className="text-xs font-bold">
-                    Boost <span className="text-orange-500">Out</span> • Αθήνα
-                  </span>
-                  <span className="px-2 py-0.5 text-[10px] font-bold uppercase bg-orange-500 text-white rounded-full">
-                    Live Deal
-                  </span>
+          {/* 3 Χαρακτηριστικά */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
+            <div className="border border-[#27272A] rounded-3xl p-5 flex items-center justify-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#FE6E00] grid place-items-center shrink-0">
+                <svg
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#09090B"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <path d="M9 12l2 2 4-4" />
+                </svg>
+              </div>
+              <h3 className="text-[19px] font-semibold">Διακριτική κράτηση</h3>
+            </div>
+
+            <div className="border border-[#27272A] rounded-3xl p-5 flex items-center justify-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#FE6E00] grid place-items-center shrink-0">
+                <svg
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#09090B"
+                  strokeWidth="1.2"
+                  strokeLinejoin="round"
+                >
+                  <path
+                    d="M14 1.5 5 13.2h6.2L9.8 22.5 19 10.4h-6.3L14 1.5z"
+                    fill="#09090B"
+                  />
+                </svg>
+              </div>
+              <h3 className="text-[19px] font-semibold">Άμεση έκπτωση</h3>
+            </div>
+
+            <div className="border border-[#27272A] rounded-3xl p-5 flex items-center justify-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#FE6E00] grid place-items-center shrink-0">
+                <svg
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#09090B"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 6v6l4 2" />
+                </svg>
+              </div>
+              <h3 className="text-[19px] font-semibold">Από πρωινό ως ποτό</h3>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 4. ΚΕΡΔΙΖΟΥΝ ΟΛΟΙ */}
+      <section className="py-16 bg-gradient-to-b from-[#0F0F12] to-[#09090B]">
+        <div className="max-w-[1180px] mx-auto px-[18px] md:px-7">
+          <div className="text-center mb-12">
+            <span className="inline-block text-[#FF8B1A] bg-[#FE6E00]/15 border border-[#FE6E00]/35 px-3.5 py-1.5 rounded-full text-[12px] font-bold tracking-[0.08em] uppercase">
+              Κερδίζουν όλοι
+            </span>
+            <h2 className="mt-[18px] text-[34px] md:text-[44px] leading-[1.1] font-semibold tracking-[-0.02em]">
+              Εσύ πληρώνεις λιγότερο. Το μαγαζί γεμίζει.
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-14 items-center">
+            <div className="grid grid-cols-2 gap-4">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="https://images.unsplash.com/photo-1414235077428-338989a2e8c0?auto=format&fit=crop&w=700&q=80"
+                alt="Πιάτο φαγητού σε τραπέζι"
+                className="rounded-[22px] h-[260px] md:h-[300px] w-full object-cover"
+              />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=700&q=80"
+                alt="Φλιτζάνι καφέ"
+                className="rounded-[22px] h-[260px] md:h-[300px] w-full object-cover mt-12"
+              />
+            </div>
+
+            <div className="grid gap-4">
+              <div className="flex gap-4 bg-[#18181B] border border-[#27272A] rounded-[20px] p-5">
+                <div className="w-11 h-11 rounded-xl bg-[#FE6E00] grid place-items-center shrink-0">
+                  <svg
+                    width="24"
+                    height="24"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="#09090B"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="12" cy="8" r="4" />
+                    <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
+                  </svg>
                 </div>
+                <div>
+                  <h4 className="text-[17px] font-semibold">
+                    Για καταναλωτές
+                  </h4>
+                  <p className="text-[#A1A1AA] text-[15px] mt-0.5">
+                    Εκπτώσεις έως 50%, διακριτικά, χωρίς δέσμευση.
+                  </p>
+                </div>
+              </div>
 
-                <div className="p-4 space-y-3">
-                  <div className="relative h-28 rounded-2xl overflow-hidden bg-zinc-800 flex items-end p-3 border border-zinc-700">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=600&q=80"
-                      alt="Venue preview"
-                      className="absolute inset-0 w-full h-full object-cover opacity-70"
-                    />
-                    <span className="relative z-10 px-2.5 py-1 bg-orange-500 text-white font-black text-xs rounded-lg">
-                      -30% ΣΤΟΝ ΛΟΓΑΡΙΑΣΜΟ
-                    </span>
-                  </div>
-
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <h3 className="font-bold text-base">Restaurant X</h3>
-                      <p className="text-[11px] text-zinc-400">Mediterranean • 1,2 km • 19:00–21:00</p>
-                    </div>
-                    <span className="text-[11px] font-semibold text-orange-400 bg-orange-500/15 border border-orange-500/30 px-2.5 py-1 rounded-full">
-                      2 άτομα
-                    </span>
-                  </div>
-
-                  <div className="bg-[#09090B] border border-zinc-800 rounded-2xl p-3.5 text-center space-y-3">
-                    <div className="text-[10px] uppercase tracking-widest text-orange-500 font-bold">
-                      Κωδικός Επιβεβαίωσης
-                    </div>
-                    <div className="font-mono font-black text-3xl tracking-[0.2em] text-white">
-                      {mockupCode}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={regenerateCode}
-                      className="w-full py-2 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold rounded-xl transition cursor-pointer"
-                    >
-                      🔄 Δοκιμή Νέου Κωδικού
-                    </button>
-                  </div>
+              <div className="flex gap-4 bg-[#18181B] border border-[#27272A] rounded-[20px] p-5">
+                <div className="w-11 h-11 rounded-xl bg-[#FE6E00] grid place-items-center shrink-0">
+                  <svg
+                    width="24"
+                    height="24"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="#09090B"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M3 9l1.5-5h15L21 9" />
+                    <path d="M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z" />
+                    <path d="M5 13v8h14v-8" />
+                  </svg>
+                </div>
+                <div>
+                  <h4 className="text-[17px] font-semibold">Για επιχειρήσεις</h4>
+                  <p className="text-[#A1A1AA] text-[15px] mt-0.5">
+                    Ενεργοποιείς προσφορά με 2 κλικ, μόνο όταν θέλεις.
+                  </p>
                 </div>
               </div>
             </div>
@@ -167,308 +690,353 @@ export default function BoostOutLandingPage() {
         </div>
       </section>
 
-      {/* 8 STEPS SECTION */}
-      <section id="how-it-works" className="py-20 bg-[#111114] border-b border-zinc-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-3xl mx-auto mb-10">
-            <span className="inline-block px-3.5 py-1 rounded-full bg-orange-500/15 border border-orange-500/35 text-orange-400 text-xs font-bold uppercase tracking-wider mb-3">
-              Η Ροή του Boost Out
+      {/* 5. ΣΥΧΝΕΣ ΕΡΩΤΗΣΕΙΣ (FAQ) */}
+      <section id="faq" className="py-16">
+        <div className="max-w-[820px] mx-auto px-[18px] md:px-7">
+          <div className="text-center mb-7">
+            <span className="inline-block text-[#FF8B1A] bg-[#FE6E00]/15 border border-[#FE6E00]/35 px-3.5 py-1.5 rounded-full text-[12px] font-bold tracking-[0.08em] uppercase">
+              FAQ
             </span>
-            <h2 className="font-black text-3xl sm:text-4xl mb-4">
-              Από το διαθέσιμο τραπέζι στην έκπτωση — σε 8 βήματα
-            </h2>
-          </div>
-
-          <div className="flex flex-wrap justify-center gap-2 mb-10">
-            {(
-              [
-                { id: "all", label: "Όλη η Ροή (8 Βήματα)" },
-                { id: "merchant", label: "🏪 Πλευρά Επιχείρησης" },
-                { id: "consumer", label: "👤 Πλευρά Καταναλωτή" },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setStepFilter(tab.id)}
-                className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
-                  stepFilter === tab.id
-                    ? "bg-orange-500 text-white shadow-lg shadow-orange-500/20"
-                    : "bg-zinc-900 text-zinc-300 border border-zinc-800 hover:border-orange-500/50"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {STEPS.map((s) => {
-              const dimmed = stepFilter !== "all" && s.role !== stepFilter;
-              const isHighlight = "highlight" in s && s.highlight;
-              return (
-                <div
-                  key={s.num}
-                  className={`rounded-3xl p-6 border transition-all duration-300 ${
-                    dimmed ? "opacity-30 scale-95" : "opacity-100"
-                  } ${
-                    isHighlight
-                      ? "bg-gradient-to-br from-orange-500 to-orange-600 border-orange-400 text-white"
-                      : "bg-zinc-900 border-zinc-800 hover:border-orange-500/50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-4">
-                    <span
-                      className={`w-9 h-9 rounded-xl font-black text-sm flex items-center justify-center ${
-                        isHighlight ? "bg-[#09090B] text-white" : "bg-orange-500 text-white"
-                      }`}
-                    >
-                      {s.num}
-                    </span>
-                    <span
-                      className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${
-                        isHighlight
-                          ? "bg-black/25 text-white"
-                          : s.role === "merchant"
-                          ? "bg-orange-500/15 text-orange-400 border border-orange-500/30"
-                          : "bg-zinc-800 text-zinc-300 border border-zinc-700"
-                      }`}
-                    >
-                      {s.role === "merchant" ? "Κατάστημα" : "Καταναλωτής"}
-                    </span>
-                  </div>
-                  <h3 className="font-bold text-base mb-2">{s.title}</h3>
-                  <p className={`text-xs leading-relaxed ${isHighlight ? "text-white/95" : "text-zinc-400"}`}>
-                    {s.desc}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* PRICING SECTION */}
-      <section id="pricing" className="py-20 bg-[#09090B] border-b border-zinc-800">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-10">
-            <span className="inline-block px-3.5 py-1 rounded-full bg-orange-500/15 border border-orange-500/35 text-orange-400 text-xs font-bold uppercase tracking-wider mb-3">
-              Διαφανής Τιμολόγηση
-            </span>
-            <h2 className="font-black text-3xl sm:text-4xl mb-6">
-              Απλά πακέτα εισιτηρίων &amp; συνδρομών
+            <h2 className="mt-[18px] text-[34px] md:text-[44px] leading-[1.1] font-semibold tracking-[-0.02em]">
+              Συχνές ερωτήσεις
             </h2>
 
-            <div className="inline-flex p-1.5 bg-zinc-900 rounded-2xl border border-zinc-800">
+            <div className="inline-flex gap-1.5 mt-6 p-1.5 border border-[#27272A] rounded-full bg-[#18181B]">
               <button
                 type="button"
-                onClick={() => setPricingTab("consumer")}
-                className={`px-6 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
-                  pricingTab === "consumer" ? "bg-orange-500 text-white" : "text-zinc-400 hover:text-white"
+                onClick={() => setFaqTab("c")}
+                className={`px-5 py-2.5 rounded-full font-bold text-[15px] transition cursor-pointer ${
+                  faqTab === "c"
+                    ? "bg-[#FE6E00] text-[#09090B]"
+                    : "text-[#A1A1AA] hover:text-[#FAFAFA]"
                 }`}
               >
-                Για Καταναλωτές
+                Για καταναλωτές
               </button>
               <button
                 type="button"
-                onClick={() => setPricingTab("merchant")}
-                className={`px-6 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
-                  pricingTab === "merchant" ? "bg-orange-500 text-white" : "text-zinc-400 hover:text-white"
+                onClick={() => setFaqTab("b")}
+                className={`px-5 py-2.5 rounded-full font-bold text-[15px] transition cursor-pointer ${
+                  faqTab === "b"
+                    ? "bg-[#FE6E00] text-[#09090B]"
+                    : "text-[#A1A1AA] hover:text-[#FAFAFA]"
                 }`}
               >
-                Για Επιχειρήσεις
+                Για επιχειρήσεις
               </button>
             </div>
           </div>
 
-          {pricingTab === "consumer" ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="bg-zinc-900 rounded-3xl p-7 border border-zinc-800 flex flex-col justify-between">
-                <div>
-                  <span className="inline-block px-3 py-1 rounded-full bg-orange-500/15 text-orange-400 text-xs font-bold mb-3">
-                    Πρώτοι 3 Μήνες
+          {faqTab === "c" ? (
+            <div>
+              <details
+                open
+                className="group border-b border-[#27272A] py-[22px]"
+              >
+                <summary className="cursor-pointer text-[19px] font-semibold list-none flex justify-between items-center gap-4">
+                  <span>Πώς παίρνω την έκπτωση;</span>
+                  <span className="text-[#FE6E00] text-2xl leading-none group-open:hidden">
+                    +
                   </span>
-                  <h3 className="font-bold text-xl">Απεριόριστα Εισιτήρια</h3>
-                  <div className="text-4xl font-black my-4">ΔΩΡΕΑΝ</div>
-                  <p className="text-xs text-zinc-400 mb-6">
-                    Απεριόριστα εισιτήρια &amp; QR codes για τους πρώτους 3 μήνες από την εγγραφή σου.
-                  </p>
-                </div>
-                <Link
-                  href="/login"
-                  className="w-full py-3 rounded-xl bg-[#09090B] hover:bg-zinc-800 border border-zinc-700 text-center text-xs font-bold transition"
-                >
-                  Δωρεάν Εγγραφή →
-                </Link>
-              </div>
+                  <span className="text-[#FE6E00] text-2xl leading-none hidden group-open:inline">
+                    –
+                  </span>
+                </summary>
+                <p className="text-[#A1A1AA] mt-2.5">
+                  Κάνεις κράτηση στο app. Πριν παραγγείλεις, δείξε τον κωδικό
+                  σου στο μαγαζί. Η απόδειξή σου θα έρθει στο τραπέζι με το
+                  μειωμένο ποσό της έκπτωσης. Πληρώνεις μόνο το μειωμένο ποσό.
+                </p>
+              </details>
 
-              <div className="bg-zinc-900 rounded-3xl p-7 border border-zinc-800 flex flex-col justify-between">
-                <div>
-                  <span className="inline-block px-3 py-1 rounded-full bg-zinc-800 text-zinc-300 text-xs font-bold mb-3">
-                    Μετά τους 3 Μήνες
+              <details className="group border-b border-[#27272A] py-[22px]">
+                <summary className="cursor-pointer text-[19px] font-semibold list-none flex justify-between items-center gap-4">
+                  <span>Βλέπει το μαγαζί το όνομά μου;</span>
+                  <span className="text-[#FE6E00] text-2xl leading-none group-open:hidden">
+                    +
                   </span>
-                  <h3 className="font-bold text-xl">Βασικό Επίπεδο</h3>
-                  <div className="text-4xl font-black my-4">
-                    3 <span className="text-sm font-normal text-zinc-400">εισιτήρια / μήνα</span>
-                  </div>
-                  <p className="text-xs text-zinc-400 mb-6">
-                    Συνεχίζεις δωρεάν με 3 εισιτήρια/QR codes κάθε μήνα και αναβαθμίζεις όποτε θέλεις.
-                  </p>
-                </div>
-                <Link
-                  href="/explore"
-                  className="w-full py-3 rounded-xl bg-[#09090B] hover:bg-zinc-800 border border-zinc-700 text-center text-xs font-bold transition"
-                >
-                  Εξερεύνηση Deals →
-                </Link>
-              </div>
+                  <span className="text-[#FE6E00] text-2xl leading-none hidden group-open:inline">
+                    –
+                  </span>
+                </summary>
+                <p className="text-[#A1A1AA] mt-2.5">
+                  Όχι. Το μαγαζί βλέπει μόνο τον αριθμό ατόμων, την ώρα άφιξης
+                  και τον κωδικό σου. Το email σου χρησιμοποιείται μόνο για τον
+                  λογαριασμό σου στο app.
+                </p>
+              </details>
 
-              <div className="bg-gradient-to-br from-orange-500 to-orange-600 rounded-3xl p-7 flex flex-col justify-between shadow-xl shadow-orange-500/20">
-                <div>
-                  <span className="inline-block px-3 py-1 rounded-full bg-black/20 text-white text-xs font-bold mb-3">
-                    Απεριόριστη Πρόσβαση
+              <details className="group border-b border-[#27272A] py-[22px]">
+                <summary className="cursor-pointer text-[19px] font-semibold list-none flex justify-between items-center gap-4">
+                  <span>Τι κάνω όταν φτάσω στο μαγαζί;</span>
+                  <span className="text-[#FE6E00] text-2xl leading-none group-open:hidden">
+                    +
                   </span>
-                  <h3 className="font-bold text-xl">Αναβάθμιση Απεριόριστων</h3>
-                  <div className="text-4xl font-black my-4">
-                    €3 <span className="text-sm font-normal text-white/80">/ μήνα</span>
-                  </div>
-                  <p className="text-xs text-white/90 mb-6">
-                    Απεριόριστα εισιτήρια και QR codes χωρίς μηνιαίο όριο. Ακύρωση ανά πάσα στιγμή.
-                  </p>
-                </div>
-                <Link
-                  href="/account"
-                  className="w-full py-3 rounded-xl bg-[#09090B] hover:bg-zinc-900 text-white text-center text-xs font-bold transition"
-                >
-                  Αναβάθμιση από το Προφίλ →
-                </Link>
-              </div>
+                  <span className="text-[#FE6E00] text-2xl leading-none hidden group-open:inline">
+                    –
+                  </span>
+                </summary>
+                <p className="text-[#A1A1AA] mt-2.5">
+                  Φτάνεις στην ώρα που διάλεξες και λες ότι έχεις κράτηση Boost
+                  Out. Δείχνεις το QR ή τον 6ψήφιο κωδικό και το μαγαζί τον
+                  επιβεβαιώνει από το app του.
+                </p>
+              </details>
+
+              <details className="group border-b border-[#27272A] py-[22px]">
+                <summary className="cursor-pointer text-[19px] font-semibold list-none flex justify-between items-center gap-4">
+                  <span>Πόσο κοστίζει;</span>
+                  <span className="text-[#FE6E00] text-2xl leading-none group-open:hidden">
+                    +
+                  </span>
+                  <span className="text-[#FE6E00] text-2xl leading-none hidden group-open:inline">
+                    –
+                  </span>
+                </summary>
+                <p className="text-[#A1A1AA] mt-2.5">
+                  Κατέβασε τώρα την εφαρμογή και απόλαυσε τους 3 πρώτους μήνες
+                  εντελώς δωρεάν, με απεριόριστες κρατήσεις. Μετά, έχεις 3
+                  δωρεάν κρατήσεις κάθε μήνα. Θες περισσότερες; Με €2,99 τον
+                  μήνα βγαίνεις όσο συχνά θέλεις. Ακύρωση όποτε θέλεις.
+                </p>
+              </details>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl mx-auto">
-              <div className="bg-zinc-900 rounded-3xl p-8 border border-zinc-800 flex flex-col justify-between">
-                <div>
-                  <span className="inline-block px-3 py-1 rounded-full bg-orange-500/15 text-orange-400 text-xs font-bold mb-3">
-                    Πρώτοι 6 Μήνες
+            <div>
+              <details
+                open
+                className="group border-b border-[#27272A] py-[22px]"
+              >
+                <summary className="cursor-pointer text-[19px] font-semibold list-none flex justify-between items-center gap-4">
+                  <span>Πώς μπορώ να κάνω εγγραφή;</span>
+                  <span className="text-[#FE6E00] text-2xl leading-none group-open:hidden">
+                    +
                   </span>
-                  <h3 className="font-bold text-2xl">Περίοδος Εκκίνησης</h3>
-                  <div className="text-4xl font-black my-4">ΔΩΡΕΑΝ</div>
-                  <p className="text-xs text-zinc-400 mb-6">
-                    6 μήνες δωρεάν για κάθε κατάστημα ώστε να γεμίσετε τα κενά τραπέζια χωρίς ρίσκο.
-                  </p>
-                </div>
-                <Link
-                  href="/merchant/apply"
-                  className="w-full py-3.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 border border-zinc-700 text-center text-sm font-bold transition"
-                >
-                  Αίτηση Συνεργασίας (6 Μήνες Δωρεάν) →
-                </Link>
-              </div>
+                  <span className="text-[#FE6E00] text-2xl leading-none hidden group-open:inline">
+                    –
+                  </span>
+                </summary>
+                <p className="text-[#A1A1AA] mt-2.5">
+                  Πατάς «Για επιχειρήσεις» πάνω δεξιά και συμπληρώνεις μια
+                  σύντομη φόρμα με τα στοιχεία του καταστήματός σου. Μόλις
+                  ενεργοποιηθεί ο λογαριασμός σου, δημιουργείς την πρώτη σου
+                  προσφορά από το app.
+                </p>
+              </details>
 
-              <div className="bg-gradient-to-br from-orange-500 to-orange-600 rounded-3xl p-8 flex flex-col justify-between shadow-xl shadow-orange-500/20">
-                <div>
-                  <span className="inline-block px-3 py-1 rounded-full bg-black/20 text-white text-xs font-bold mb-3">
-                    Μετά τους 6 Μήνες
+              <details className="group border-b border-[#27272A] py-[22px]">
+                <summary className="cursor-pointer text-[19px] font-semibold list-none flex justify-between items-center gap-4">
+                  <span>Πόσο κοστίζει;</span>
+                  <span className="text-[#FE6E00] text-2xl leading-none group-open:hidden">
+                    +
                   </span>
-                  <h3 className="font-bold text-2xl">Συνδρομή Καταστήματος</h3>
-                  <div className="text-4xl font-black my-4">
-                    €9,99 <span className="text-sm font-normal text-white/85">/ μήνα (12-μηνο)</span>
-                  </div>
-                  <p className="text-xs text-white/90 mb-6">
-                    Απεριόριστες live προσφορές, αυτόματο Sold Out, QR Scanner και αναλυτικά στατιστικά.
-                  </p>
-                </div>
-                <Link
-                  href="/merchant/apply"
-                  className="w-full py-3.5 rounded-xl bg-[#09090B] hover:bg-zinc-900 text-white text-center text-sm font-bold transition"
-                >
-                  Δήλωση Καταστήματος →
-                </Link>
-              </div>
+                  <span className="text-[#FE6E00] text-2xl leading-none hidden group-open:inline">
+                    –
+                  </span>
+                </summary>
+                <p className="text-[#A1A1AA] mt-2.5">
+                  Οι πρώτοι 6 μήνες είναι εντελώς δωρεάν, χωρίς κάρτα και χωρίς
+                  δέσμευση. Μετά διαλέγεις πλάνο:
+                </p>
+                <ul className="list-disc text-[#A1A1AA] mt-2 ml-5 space-y-1.5">
+                  <li>
+                    <b className="text-[#FAFAFA]">
+                      Μηνιαίο πλάνο: 9,99 € / μήνα.
+                    </b>{" "}
+                    Μηνιαία χρέωση, χωρίς ετήσια δέσμευση.
+                  </li>
+                  <li>
+                    <b className="text-[#FAFAFA]">
+                      Ετήσιο πλάνο: 7,99 € / μήνα.
+                    </b>{" "}
+                    Σύνολο 95,88 € / έτος, με μία ετήσια πληρωμή.
+                  </li>
+                </ul>
+              </details>
+
+              <details className="group border-b border-[#27272A] py-[22px]">
+                <summary className="cursor-pointer text-[19px] font-semibold list-none flex justify-between items-center gap-4">
+                  <span>Ποιος αποφασίζει την έκπτωση και τις ώρες;</span>
+                  <span className="text-[#FE6E00] text-2xl leading-none group-open:hidden">
+                    +
+                  </span>
+                  <span className="text-[#FE6E00] text-2xl leading-none hidden group-open:inline">
+                    –
+                  </span>
+                </summary>
+                <p className="text-[#A1A1AA] mt-2.5">
+                  Εσύ. Ενεργοποιείς προσφορά με 2 κλικ, διαλέγεις ποσοστό και
+                  χρονικό παράθυρο, και τη σταματάς όποτε θέλεις.
+                </p>
+              </details>
+
+              <details className="group border-b border-[#27272A] py-[22px]">
+                <summary className="cursor-pointer text-[19px] font-semibold list-none flex justify-between items-center gap-4">
+                  <span>Πώς επιβεβαιώνω τον πελάτη;</span>
+                  <span className="text-[#FE6E00] text-2xl leading-none group-open:hidden">
+                    +
+                  </span>
+                  <span className="text-[#FE6E00] text-2xl leading-none hidden group-open:inline">
+                    –
+                  </span>
+                </summary>
+                <p className="text-[#A1A1AA] mt-2.5">
+                  Με απλές κινήσεις και χωρίς καθυστερήσεις. Ο πελάτης σού
+                  δείχνει το QR ή τον 6ψήφιο κωδικό του και τον επιβεβαιώνεις
+                  αμέσως από το app σου.
+                </p>
+              </details>
+
+              <details className="group border-b border-[#27272A] py-[22px]">
+                <summary className="cursor-pointer text-[19px] font-semibold list-none flex justify-between items-center gap-4">
+                  <span>Πώς περνάει η έκπτωση στην απόδειξη;</span>
+                  <span className="text-[#FE6E00] text-2xl leading-none group-open:hidden">
+                    +
+                  </span>
+                  <span className="text-[#FE6E00] text-2xl leading-none hidden group-open:inline">
+                    –
+                  </span>
+                </summary>
+                <p className="text-[#A1A1AA] mt-2.5">
+                  Κόβεις την απόδειξη κανονικά, με την έκπτωση ήδη περασμένη. Ο
+                  πελάτης πληρώνει το μειωμένο ποσό.
+                </p>
+              </details>
             </div>
           )}
         </div>
       </section>
 
-      {/* SAVINGS SIMULATOR */}
-      <section id="simulator" className="py-20 bg-[#111114]">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="bg-zinc-900 border border-orange-500/40 rounded-[32px] p-8 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-7 space-y-6">
-              <div>
-                <span className="inline-block px-3 py-1 rounded-full bg-orange-500/15 text-orange-400 text-xs font-bold uppercase mb-2">
-                  Διαδραστικός Υπολογιστής
-                </span>
-                <h2 className="font-black text-3xl">Δείτε πόσα κερδίζετε ανά deal</h2>
-              </div>
-
-              <div>
-                <div className="flex justify-between text-sm mb-2">
-                  <span className="text-zinc-300">Συνολικός Λογαριασμός</span>
-                  <span className="font-black text-xl text-white">{formatEuro(billAmount)}</span>
-                </div>
-                <input
-                  type="range"
-                  min={15}
-                  max={200}
-                  step={5}
-                  value={billAmount}
-                  onChange={(e) => setBillAmount(Number(e.target.value))}
-                  className="w-full accent-orange-500 cursor-pointer"
-                />
-              </div>
-
-              <div>
-                <div className="text-sm text-zinc-300 mb-2">Ποσοστό Έκπτωσης</div>
-                <div className="grid grid-cols-4 gap-2">
-                  {[20, 30, 40, 50].map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setDiscountPercent(d)}
-                      className={`py-2.5 rounded-xl font-bold text-sm border transition cursor-pointer ${
-                        discountPercent === d
-                          ? "bg-orange-500 border-orange-500 text-white"
-                          : "bg-[#09090B] border-zinc-800 text-zinc-300 hover:border-zinc-600"
-                      }`}
-                    >
-                      -{d}%
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="lg:col-span-5 bg-[#09090B] border border-zinc-800 rounded-3xl p-6 space-y-4">
-              <div className="flex justify-between text-xs border-b border-dashed border-zinc-800 pb-3">
-                <span className="text-orange-400 font-bold">● QR + Κωδικός Ενεργός</span>
-                <span className="font-mono text-zinc-500">#{mockupCode}</span>
-              </div>
-              <div className="space-y-2 text-sm">
-                <div className="flex justify-between text-zinc-400">
-                  <span>Αρχικό Σύνολο:</span>
-                  <span className="text-white font-semibold">{formatEuro(billAmount)}</span>
-                </div>
-                <div className="flex justify-between text-orange-400 font-semibold">
-                  <span>Έκπτωση (-{discountPercent}%):</span>
-                  <span>-{formatEuro(savedAmount)}</span>
-                </div>
-              </div>
-              <div className="bg-zinc-900 border border-orange-500/40 rounded-2xl p-4 flex justify-between items-center">
-                <span className="font-bold text-zinc-200">Τελικό Ποσό:</span>
-                <span className="font-black text-3xl text-orange-500">{formatEuro(finalAmount)}</span>
-              </div>
-              <p className="text-center text-xs text-zinc-400">
-                Εξοικονομείτε <strong className="text-orange-400">{formatEuro(savedAmount)}</strong> σε 1 επίσκεψη!
+      {/* 6. ΚΑΛΕΣΜΑ (CTA) */}
+      <section className="py-16">
+        <div className="max-w-[1180px] mx-auto px-[18px] md:px-7">
+          <div className="rounded-[32px] overflow-hidden grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] bg-[#18181B] border border-[#FE6E00]/40">
+            <div className="p-8 sm:p-14 self-center">
+              <span className="inline-block text-[#FF8B1A] bg-[#FE6E00]/15 border border-[#FE6E00]/35 px-3.5 py-1.5 rounded-full text-[12px] font-bold tracking-[0.08em] uppercase">
+                Δωρεάν
+              </span>
+              <h2 className="mt-[18px] mb-3.5 text-[34px] md:text-[44px] leading-[1.1] font-semibold tracking-[-0.02em]">
+                Το Boost Out, δωρεάν για 3 μήνες
+              </h2>
+              <p className="text-[#A1A1AA] text-[18px] max-w-[620px] mb-7">
+                Βρες την επόμενη έξοδό σου με έκπτωση, απόψε κιόλας.
               </p>
+              <button
+                type="button"
+                onClick={() => setSignupModalOpen(true)}
+                className="px-6 py-3 rounded-full bg-[#FE6E00] hover:bg-[#F05100] text-[#09090B] font-bold text-[14px] tracking-[0.04em] uppercase transition cursor-pointer"
+              >
+                Κάνε εγγραφή
+              </button>
             </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="https://images.unsplash.com/photo-1559339352-11d035aa65de?auto=format&fit=crop&w=900&q=80"
+              alt="Βεράντα εστιατορίου δίπλα στη θάλασσα"
+              className="h-full w-full object-cover min-h-[280px] lg:min-h-[340px] max-h-[420px]"
+            />
           </div>
         </div>
       </section>
 
-      <footer className="bg-[#09090B] border-t border-zinc-800 py-8 text-center text-xs text-zinc-500">
-        © 2026 Boost Out • Eat · Drink · Save — Off-Peak Discounts
+      {/* 7. ΥΠΟΣΕΛΙΔΟ (FOOTER) */}
+      <footer className="border-t border-[#27272A] pt-14 pb-10 text-[#A1A1AA] text-[14px]">
+        <div className="max-w-[1180px] mx-auto px-[18px] md:px-7">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-11 text-center text-[15px]">
+            <div>
+              <b className="block text-[#FE6E00] text-[19px] mb-1.5">
+                Έως 50% έκπτωση
+              </b>
+              κατευθείαν στον λογαριασμό σου
+            </div>
+            <div>
+              <b className="block text-[#FE6E00] text-[19px] mb-1.5">
+                Διακριτική κράτηση
+              </b>
+              το κατάστημα δεν βλέπει τα στοιχεία σου
+            </div>
+            <div>
+              <b className="block text-[#FE6E00] text-[19px] mb-1.5">
+                QR και μοναδικός κωδικός
+              </b>
+              χωρίς κουπόνια
+            </div>
+          </div>
+
+          <div className="flex gap-7 flex-wrap items-center">
+            <Link href="/">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo-diafano.png"
+                alt="Boost Out · Eat · Drink · Save"
+                className="h-[96px] md:h-[110px] w-auto block"
+              />
+            </Link>
+            <Link href="/explore" className="hover:text-[#FAFAFA] transition">
+              Προσφορές
+            </Link>
+            <a href="#faq" className="hover:text-[#FAFAFA] transition">
+              Συχνές ερωτήσεις
+            </a>
+            <Link
+              href="/merchant/apply"
+              className="hover:text-[#FAFAFA] transition"
+            >
+              Για επιχειρήσεις
+            </Link>
+            <Link href="/login" className="hover:text-[#FAFAFA] transition">
+              Σύνδεση
+            </Link>
+            <span className="ml-auto">© 2026 Boost Out</span>
+          </div>
+        </div>
       </footer>
+
+      {/* MODAL ΕΠΙΛΟΓΗΣ ΕΓΓΡΑΦΗΣ */}
+      {signupModalOpen && (
+        <div
+          onClick={() => setSignupModalOpen(false)}
+          className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-5 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#18181B] border border-[#27272A] rounded-3xl p-8 max-w-[560px] w-full relative"
+          >
+            <button
+              type="button"
+              onClick={() => setSignupModalOpen(false)}
+              aria-label="Κλείσιμο"
+              className="absolute top-3.5 right-4 text-[#A1A1AA] hover:text-white text-3xl leading-none cursor-pointer"
+            >
+              &times;
+            </button>
+            <h3 className="text-2xl font-bold mb-1.5">Κάνε εγγραφή</h3>
+            <p className="text-[#A1A1AA] mb-5">
+              Πώς θες να χρησιμοποιήσεις το Boost Out;
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <Link
+                href="/login"
+                className="block border border-[#27272A] hover:border-[#FE6E00] rounded-[18px] p-5 transition"
+              >
+                <b className="block text-[17px] mb-1">Θέλω να βγω</b>
+                <span className="text-[#A1A1AA] text-[14px]">
+                  Βρες προσφορές με έκπτωση κοντά σου
+                </span>
+              </Link>
+              <Link
+                href="/merchant/apply"
+                className="block border border-[#27272A] hover:border-[#FE6E00] rounded-[18px] p-5 transition"
+              >
+                <b className="block text-[17px] mb-1">Έχω κατάστημα</b>
+                <span className="text-[#A1A1AA] text-[14px]">
+                  Γράψε το κατάστημά σου και φέρε περισσότερους πελάτες
+                </span>
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -4,17 +4,17 @@ import { useState } from "react";
 import Link from "next/link";
 import { collection, addDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { PLAN_LIST, SUBSCRIPTION_PLANS, SubscriptionPlanId } from "@/lib/plans";
+import { SUBSCRIPTION_PLANS } from "@/lib/plans";
 import { BoostOutLogo } from "@/components/BoostOutLogo";
 
 const CATEGORIES = [
   "Ελληνική Ταβέρνα",
-  "Εστιατόριο / Bistro",
-  "Καφέ / Brunch",
-  "Cocktail Bar / Wine Bar",
-  "Street Food / Burger",
-  "Ιταλικό / Pizza",
-  "Ασιατικό / Sushi",
+  "Καφές",
+  "Brunch",
+  "Μπαρ / Κοκτέιλ",
+  "Πιτσαρία",
+  "Sushi / Ασιατική",
+  "Ζαχαροπλαστείο",
   "Άλλο",
 ];
 
@@ -32,9 +32,6 @@ export default function MerchantApplyPage() {
   const [venueCategory, setVenueCategory] = useState(CATEGORIES[0]);
   const [notes, setNotes] = useState("");
 
-  const [selectedPlan, setSelectedPlan] =
-    useState<SubscriptionPlanId>("launch_free_6m");
-
   const [submitting, setSubmitting] = useState(false);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -42,10 +39,27 @@ export default function MerchantApplyPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+
+    const cleanVat = vatNumber.replace(/\s/g, "");
+    const cleanPhone = phone.replace(/\s/g, "");
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!/^\d{9}$/.test(cleanVat)) {
+      setErrorMsg("Το ΑΦΜ πρέπει να αποτελείται από 9 ψηφία.");
+      return;
+    }
+    if (!/^\d{10}$/.test(cleanPhone)) {
+      setErrorMsg("Το τηλέφωνο πρέπει να αποτελείται από 10 ψηφία.");
+      return;
+    }
+    if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) {
+      setErrorMsg("Βάλε ένα έγκυρο email.");
+      return;
+    }
+
     setSubmitting(true);
 
-    const plan = SUBSCRIPTION_PLANS[selectedPlan];
-    const cleanEmail = email.trim().toLowerCase();
+    const plan = SUBSCRIPTION_PLANS.launch_free_6m;
     const paymentReference = `BO-${new Date().getFullYear()}-${Math.floor(
       1000 + Math.random() * 9000
     )}`;
@@ -53,10 +67,10 @@ export default function MerchantApplyPage() {
     try {
       await addDoc(collection(db, "partner_applications"), {
         companyName: companyName.trim(),
-        vatNumber: vatNumber.trim(),
+        vatNumber: cleanVat,
         taxOffice: taxOffice.trim(),
         contactName: contactName.trim(),
-        phone: phone.trim(),
+        phone: cleanPhone,
         email: cleanEmail,
         venueName: venueName.trim(),
         venueArea: venueArea.trim(),
@@ -72,7 +86,7 @@ export default function MerchantApplyPage() {
         createdAt: serverTimestamp(),
       });
 
-      await fetch("/api/send-email", {
+      const emailRes = await fetch("/api/send-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -82,13 +96,17 @@ export default function MerchantApplyPage() {
           companyName: companyName.trim(),
           venueName: venueName.trim(),
           venueArea: venueArea.trim(),
-          phone: phone.trim(),
-          vatNumber: vatNumber.trim(),
+          phone: cleanPhone,
+          vatNumber: cleanVat,
           planLabel: plan.label,
           price: plan.price,
           paymentReference,
         }),
       });
+
+      if (!emailRes.ok) {
+        console.warn("Application saved, but confirmation email failed.");
+      }
 
       setSubmittedRef(paymentReference);
     } catch (err) {
@@ -101,35 +119,31 @@ export default function MerchantApplyPage() {
 
   if (submittedRef) {
     return (
-      <div className="min-h-screen bg-surface text-text-main flex flex-col items-center justify-center p-6">
-        <div className="max-w-md w-full bg-card border border-border-theme rounded-3xl p-8 text-center space-y-4 shadow-lg">
+      <div className="min-h-screen bg-[#0A0A0C] text-white flex flex-col items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[#18181B] border border-[#2A2A2E] rounded-3xl p-8 text-center space-y-4">
           <div className="flex justify-center">
-            <BoostOutLogo showTagline={false} />
+            <BoostOutLogo className="h-14 w-auto" />
           </div>
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl font-bold">
-            ✓
-          </div>
-          <h1 className="text-xl font-black">Η αίτησή σας υποβλήθηκε!</h1>
-          <p className="text-xs text-text-muted leading-relaxed">
-            Λάβαμε τα στοιχεία για το κατάστημα{" "}
-            <strong className="text-text-main">{venueName}</strong>. Σας έχουμε
-            στείλει επιβεβαίωση στο <strong>{email}</strong>. Η ομάδα του Boost
-            Out θα εξετάσει την αίτησή σας εντός 24 ωρών.
+          <div className="text-5xl">✅</div>
+          <h1 className="text-2xl font-black">Η αίτηση στάλθηκε!</h1>
+          <p className="text-sm text-[#9B9BA3] leading-relaxed">
+            Θα επικοινωνήσουμε στο <strong className="text-white">{email}</strong>{" "}
+            για το κατάστημά σου «<strong className="text-white">{venueName}</strong>».
           </p>
-          <div className="p-3 bg-subtle rounded-xl border border-border-theme text-xs">
+          <div className="p-3 bg-[#0A0A0C] rounded-xl border border-[#2A2A2E] text-xs text-[#9B9BA3]">
             Κωδικός Αίτησης:{" "}
-            <strong className="font-mono text-brand-text">{submittedRef}</strong>
+            <strong className="font-mono text-[#FF6D00]">{submittedRef}</strong>
           </div>
           <div className="flex gap-2 pt-2">
             <Link
               href="/"
-              className="flex-1 py-2.5 bg-brand hover:bg-brand-hover text-white font-bold rounded-xl text-xs transition"
+              className="flex-1 py-3 bg-[#FF6D00] hover:bg-[#F05100] text-black font-bold rounded-xl text-sm transition"
             >
-              Αρχική Σελίδα
+              Πίσω στην Αρχική
             </Link>
             <Link
               href="/explore"
-              className="flex-1 py-2.5 bg-subtle hover:bg-border-theme text-text-main font-bold rounded-xl text-xs transition"
+              className="flex-1 py-3 bg-[#2A2A2E] hover:bg-[#3A3A40] text-white font-bold rounded-xl text-sm transition"
             >
               Δες Προσφορές
             </Link>
@@ -140,94 +154,93 @@ export default function MerchantApplyPage() {
   }
 
   return (
-    <div className="min-h-screen bg-surface text-text-main p-6">
-      <div className="max-w-3xl mx-auto space-y-6">
-        {/* Header */}
-        <header className="flex items-center justify-between pb-5 border-b border-border-theme">
+    <div className="min-h-screen bg-[#0A0A0C] text-white p-4 sm:p-6">
+      <div className="max-w-2xl mx-auto space-y-6 pb-12">
+        <header className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#2A2A2E]">
           <Link href="/">
-            <BoostOutLogo />
+            <BoostOutLogo className="h-12 w-auto" />
           </Link>
           <div className="flex items-center gap-2">
             <Link
               href="/login?role=merchant"
-              className="px-3.5 py-2 bg-card border border-border-theme rounded-xl text-xs font-semibold hover:bg-subtle transition"
+              className="px-3.5 py-2 bg-[#18181B] border border-[#2A2A2E] hover:border-[#FF6D00] rounded-xl text-xs font-semibold transition"
             >
-              Είμαι ήδη Συνεργάτης
+              Έχω ήδη λογαριασμό
             </Link>
             <Link
               href="/"
-              className="px-3.5 py-2 bg-subtle rounded-xl text-xs font-semibold hover:bg-border-theme transition"
+              className="px-3.5 py-2 bg-[#18181B] border border-[#2A2A2E] hover:border-[#FF6D00] rounded-xl text-xs font-semibold transition"
             >
               ← Αρχική
             </Link>
           </div>
         </header>
 
-        <div className="space-y-1">
-          <span className="text-[10px] font-black uppercase tracking-widest bg-brand text-white px-2.5 py-0.5 rounded-md">
-            Boost Out B2B Partners
+        <div className="space-y-2">
+          <span className="inline-block bg-[#FF6D00] text-black font-bold text-[11px] rounded-md px-2.5 py-1 uppercase">
+            ΓΙΑ ΕΠΙΧΕΙΡΗΣΕΙΣ
           </span>
-          <h1 className="text-2xl font-black text-text-main">
-            Αίτηση Συνεργασίας Καταστήματος
+          <h1 className="text-2xl sm:text-3xl font-black">
+            Γράψε το κατάστημά σου
           </h1>
-          <p className="text-xs text-text-muted">
-            Ξεκινήστε με <strong>6 μήνες ΔΩΡΕΑΝ</strong> ανά κατάστημα. Μετά τη
-            δοκιμαστική περίοδο, επιλέγετε αν θα συνεχίσετε με €9,99/μήνα σε
-            12-μηνο συμβόλαιο.
+          <p className="text-sm text-[#9B9BA3] leading-relaxed">
+            Ξεκίνα με <b className="text-white">6 μήνες ΔΩΡΕΑΝ</b> ανά
+            κατάστημα, χωρίς κάρτα και χωρίς δέσμευση. Μετά διαλέγεις μηνιαίο ή
+            ετήσιο πλάνο.
           </p>
         </div>
 
         <form
           onSubmit={handleSubmit}
-          className="bg-card border border-border-theme rounded-3xl p-6 sm:p-8 shadow-sm space-y-6"
+          className="bg-[#18181B] border border-[#2A2A2E] rounded-3xl p-5 sm:p-8 space-y-6"
         >
-          {/* 1. Επιλογή Πακέτου */}
+          {/* 1. Πώς λειτουργεί η χρέωση */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-black uppercase tracking-wider text-text-muted">
-              1. Επιλογή Πακέτου (ανά κατάστημα) *
-            </label>
+            <div className="text-[11px] tracking-[0.08em] text-[#9B9BA3] uppercase font-semibold">
+              1. Πώς λειτουργεί η χρέωση (ανά κατάστημα)
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {PLAN_LIST.map((p) => {
-                const isSelected = selectedPlan === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setSelectedPlan(p.id)}
-                    className={`p-4 rounded-2xl border-2 text-left transition cursor-pointer space-y-1 ${
-                      isSelected
-                        ? "border-brand bg-brand/10"
-                        : "border-border-theme bg-subtle hover:border-text-muted"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-black text-text-main">
-                        {p.label}
-                      </span>
-                      {p.badge && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand text-white shrink-0">
-                          {p.badge}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-lg font-black text-brand">
-                      {p.price === 0 ? "ΔΩΡΕΑΝ (0€)" : `€${p.monthlyEquivalent}/μήνα`}
-                    </div>
-                    <p className="text-[11px] text-text-muted">{p.description}</p>
-                  </button>
-                );
-              })}
+              <div className="rounded-2xl p-4 border border-[#FF6D00] bg-[#FF6D00]/10">
+                <div className="flex items-center justify-between gap-2">
+                  <b className="text-sm">Πρώτοι 6 μήνες</b>
+                  <span className="bg-[#FF6D00] text-black text-[10px] font-bold rounded-full px-2.5 py-0.5">
+                    ΞΕΚΙΝΑ ΕΔΩ
+                  </span>
+                </div>
+                <div className="text-[#FF6D00] font-extrabold text-xl my-1.5">
+                  ΔΩΡΕΑΝ
+                </div>
+                <p className="text-xs text-[#9B9BA3]">
+                  Χωρίς κάρτα, χωρίς δέσμευση
+                </p>
+              </div>
+
+              <div className="rounded-2xl p-4 border border-[#2A2A2E] bg-[#0A0A0C]">
+                <div className="flex items-center justify-between gap-2">
+                  <b className="text-sm">Μετά τους 6 μήνες</b>
+                  <span className="border border-[#FF6D00] text-[#FF6D00] text-[10px] font-bold rounded-full px-2.5 py-0.5">
+                    ΔΙΑΛΕΓΕΙΣ ΤΟΤΕ
+                  </span>
+                </div>
+                <div className="text-[#FF6D00] font-extrabold text-xl my-1.5">
+                  9,99 € ή 7,99 €/μήνα
+                </div>
+                <p className="text-xs text-[#9B9BA3]">
+                  Μηνιαίο 9,99 €/μήνα χωρίς δέσμευση, ή Ετήσιο 7,99 €/μήνα
+                  (95,88 € σε μία πληρωμή· κερδίζεις 24 €).
+                </p>
+              </div>
             </div>
           </div>
 
           {/* 2. Στοιχεία Επιχείρησης */}
-          <div className="space-y-3 pt-4 border-t border-border-theme">
-            <h2 className="text-xs font-black uppercase tracking-wider text-text-muted">
-              2. Στοιχεία Επιχείρησης &amp; Υπευθύνου
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="space-y-3 pt-4 border-t border-[#2A2A2E]">
+            <div className="text-[11px] tracking-[0.08em] text-[#9B9BA3] uppercase font-semibold">
+              2. Στοιχεία επιχείρησης &amp; υπευθύνου
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
               <div>
-                <label className="block font-semibold text-text-muted mb-1">
+                <label className="block text-[#9B9BA3] mb-1.5">
                   Επωνυμία Επιχείρησης *
                 </label>
                 <input
@@ -236,38 +249,36 @@ export default function MerchantApplyPage() {
                   value={companyName}
                   onChange={(e) => setCompanyName(e.target.value)}
                   placeholder="π.χ. Γεύσεις Αθήνας Ι.Κ.Ε."
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                  className="w-full bg-[#0A0A0C] border border-[#2A2A2E] focus:border-[#FF6D00] focus:outline-none rounded-[14px] px-3.5 py-2.5 text-sm text-white"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-text-muted mb-1">
-                  ΑΦΜ *
-                </label>
+                <label className="block text-[#9B9BA3] mb-1.5">ΑΦΜ *</label>
                 <input
                   required
                   type="text"
+                  inputMode="numeric"
+                  maxLength={9}
                   value={vatNumber}
                   onChange={(e) => setVatNumber(e.target.value)}
                   placeholder="9-ψήφιο ΑΦΜ"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                  className="w-full bg-[#0A0A0C] border border-[#2A2A2E] focus:border-[#FF6D00] focus:outline-none rounded-[14px] px-3.5 py-2.5 text-sm text-white"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-text-muted mb-1">
-                  ΔΟΥ *
-                </label>
+                <label className="block text-[#9B9BA3] mb-1.5">ΔΟΥ *</label>
                 <input
                   required
                   type="text"
                   value={taxOffice}
                   onChange={(e) => setTaxOffice(e.target.value)}
                   placeholder="π.χ. ΔΟΥ Α' Αθηνών"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                  className="w-full bg-[#0A0A0C] border border-[#2A2A2E] focus:border-[#FF6D00] focus:outline-none rounded-[14px] px-3.5 py-2.5 text-sm text-white"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-text-muted mb-1">
-                  Ονοματεπώνυμο Υπευθύνου *
+                <label className="block text-[#9B9BA3] mb-1.5">
+                  Ονοματεπώνυμο υπευθύνου *
                 </label>
                 <input
                   required
@@ -275,46 +286,48 @@ export default function MerchantApplyPage() {
                   value={contactName}
                   onChange={(e) => setContactName(e.target.value)}
                   placeholder="π.χ. Νίκος Παπαδόπουλος"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                  className="w-full bg-[#0A0A0C] border border-[#2A2A2E] focus:border-[#FF6D00] focus:outline-none rounded-[14px] px-3.5 py-2.5 text-sm text-white"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-text-muted mb-1">
-                  Τηλέφωνο Επικοινωνίας *
+                <label className="block text-[#9B9BA3] mb-1.5">
+                  Τηλέφωνο επικοινωνίας *
                 </label>
                 <input
                   required
                   type="tel"
+                  inputMode="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="69XXXXXXXX"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                  className="w-full bg-[#0A0A0C] border border-[#2A2A2E] focus:border-[#FF6D00] focus:outline-none rounded-[14px] px-3.5 py-2.5 text-sm text-white"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-text-muted mb-1">
-                  Εταιρικό Email (για σύνδεση) *
+                <label className="block text-[#9B9BA3] mb-1.5">
+                  Email (για σύνδεση) *
                 </label>
                 <input
                   required
                   type="email"
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="info@restaurant.gr"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                  className="w-full bg-[#0A0A0C] border border-[#2A2A2E] focus:border-[#FF6D00] focus:outline-none rounded-[14px] px-3.5 py-2.5 text-sm text-white"
                 />
               </div>
             </div>
           </div>
 
           {/* 3. Στοιχεία Καταστήματος */}
-          <div className="space-y-3 pt-4 border-t border-border-theme">
-            <h2 className="text-xs font-black uppercase tracking-wider text-text-muted">
-              3. Στοιχεία Καταστήματος
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="space-y-3 pt-4 border-t border-[#2A2A2E]">
+            <div className="text-[11px] tracking-[0.08em] text-[#9B9BA3] uppercase font-semibold">
+              3. Στοιχεία καταστήματος
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
               <div>
-                <label className="block font-semibold text-text-muted mb-1">
+                <label className="block text-[#9B9BA3] mb-1.5">
                   Όνομα Καταστήματος *
                 </label>
                 <input
@@ -323,17 +336,17 @@ export default function MerchantApplyPage() {
                   value={venueName}
                   onChange={(e) => setVenueName(e.target.value)}
                   placeholder="π.χ. Bistro Κολωνάκι"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                  className="w-full bg-[#0A0A0C] border border-[#2A2A2E] focus:border-[#FF6D00] focus:outline-none rounded-[14px] px-3.5 py-2.5 text-sm text-white"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-text-muted mb-1">
+                <label className="block text-[#9B9BA3] mb-1.5">
                   Κατηγορία *
                 </label>
                 <select
                   value={venueCategory}
                   onChange={(e) => setVenueCategory(e.target.value)}
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                  className="w-full bg-[#0A0A0C] border border-[#2A2A2E] focus:border-[#FF6D00] focus:outline-none rounded-[14px] px-3.5 py-2.5 text-sm text-white"
                 >
                   {CATEGORIES.map((c) => (
                     <option key={c} value={c}>
@@ -343,20 +356,18 @@ export default function MerchantApplyPage() {
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-text-muted mb-1">
-                  Περιοχή *
-                </label>
+                <label className="block text-[#9B9BA3] mb-1.5">Περιοχή *</label>
                 <input
                   required
                   type="text"
                   value={venueArea}
                   onChange={(e) => setVenueArea(e.target.value)}
                   placeholder="π.χ. Παγκράτι"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                  className="w-full bg-[#0A0A0C] border border-[#2A2A2E] focus:border-[#FF6D00] focus:outline-none rounded-[14px] px-3.5 py-2.5 text-sm text-white"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-text-muted mb-1">
+                <label className="block text-[#9B9BA3] mb-1.5">
                   Διεύθυνση *
                 </label>
                 <input
@@ -365,27 +376,30 @@ export default function MerchantApplyPage() {
                   value={venueAddress}
                   onChange={(e) => setVenueAddress(e.target.value)}
                   placeholder="Οδός & αριθμός"
-                  className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                  className="w-full bg-[#0A0A0C] border border-[#2A2A2E] focus:border-[#FF6D00] focus:outline-none rounded-[14px] px-3.5 py-2.5 text-sm text-white"
                 />
               </div>
             </div>
 
             <div className="text-xs">
-              <label className="block font-semibold text-text-muted mb-1">
-                Σχόλια / Ωράριο (Προαιρετικό)
+              <label className="block text-[#9B9BA3] mb-1.5">
+                Σχόλια / Ωράριο (Προαιρετικά)
               </label>
               <textarea
-                rows={2}
+                rows={3}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Πείτε μας αν έχετε περισσότερα από ένα καταστήματα ή ειδικές ώρες..."
-                className="w-full bg-subtle border border-border-theme rounded-xl px-3.5 py-2.5 text-sm"
+                placeholder="Πες μας αν έχεις περισσότερα από ένα καταστήματα ή ειδικές ώρες..."
+                className="w-full bg-[#0A0A0C] border border-[#2A2A2E] focus:border-[#FF6D00] focus:outline-none rounded-[14px] px-3.5 py-2.5 text-sm text-white"
               />
             </div>
           </div>
 
           {errorMsg && (
-            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold">
+            <div
+              role="alert"
+              className="p-3 bg-red-500/10 border border-red-500/40 text-[#FF8A65] rounded-xl text-xs font-semibold"
+            >
               ⚠️ {errorMsg}
             </div>
           )}
@@ -393,11 +407,9 @@ export default function MerchantApplyPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full py-3.5 bg-brand hover:bg-brand-hover text-white font-black text-sm rounded-2xl shadow-sm transition cursor-pointer disabled:opacity-50"
+            className="w-full py-3.5 bg-[#FF6D00] hover:bg-[#F05100] text-black font-extrabold text-sm rounded-[14px] transition cursor-pointer disabled:opacity-50"
           >
-            {submitting
-              ? "Υποβολή Αίτησης..."
-              : "Υποβολή Αίτησης Συνεργασίας →"}
+            {submitting ? "Αποστολή..." : "Στείλε την αίτηση →"}
           </button>
         </form>
       </div>

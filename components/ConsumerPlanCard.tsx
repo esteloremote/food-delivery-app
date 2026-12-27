@@ -51,7 +51,7 @@ export function ConsumerPlanCard({
             Πλάνο Εισιτηρίων Boost Out
           </span>
           <h2 className="text-base font-black text-text-main mt-0.5">
-            {quota.tier === "unlimited_paid" && "⭐ Unlimited (€3/μήνα) — Ενεργό"}
+            {quota.tier === "unlimited_paid" && "⭐ Unlimited (€2,99/μήνα) — Ενεργό"}
             {quota.tier === "trial_3m" && "🎉 3 Μήνες Δωρεάν Απεριόριστα"}
             {quota.tier === "basic_3_per_month" &&
               `🎟️ Βασικό Πλάνο — Απομένουν ${Math.max(0, (quota.limit ?? 3) - quota.usedThisMonth)} από ${quota.limit} εισιτήρια αυτόν τον μήνα`}
@@ -60,8 +60,8 @@ export function ConsumerPlanCard({
             {quota.tier === "unlimited_paid"
               ? "Έχεις απεριόριστα εισιτήρια και QR codes κάθε μήνα χωρίς όριο."
               : quota.tier === "trial_3m"
-              ? "Απολαμβάνεις απεριόριστα εισιτήρια για τους πρώτους 3 μήνες. Μετά ισχύουν 3 εισιτήρια/μήνα ή €3/μήνα για απεριόριστα."
-              : "Αναβάθμισε με €3/μήνα για απεριόριστα εισιτήρια & QR codes χωρίς μηνιαίο όριο."}
+              ? "Απολαμβάνεις απεριόριστα εισιτήρια για τους πρώτους 3 μήνες. Μετά ισχύουν 3 εισιτήρια/μήνα ή €2,99/μήνα για απεριόριστα."
+              : "Αναβάθμισε με €2,99/μήνα για απεριόριστα εισιτήρια & QR codes χωρίς μηνιαίο όριο."}
           </p>
         </div>
         {quota.tier === "basic_3_per_month" && (
@@ -74,7 +74,7 @@ export function ConsumerPlanCard({
           >
             {loadingCheckout
               ? "Μετάβαση στο Stripe..."
-              : "⚡ Αναβάθμιση σε Απεριόριστα (€3/μήνα)"}
+              : "⚡ Αναβάθμιση σε Απεριόριστα (€2,99/μήνα)"}
           </button>
         )}
       </div>

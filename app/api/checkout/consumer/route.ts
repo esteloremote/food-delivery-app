@@ -1,16 +1,9 @@
 import { NextResponse } from "next/server";
-import Stripe from "stripe";
+import { stripe } from "@/lib/stripe";
+import { CONSUMER_QUOTA } from "@/lib/plans";
 
 export async function POST(req: Request) {
   try {
-    const secretKey = process.env.STRIPE_SECRET_KEY;
-    if (!secretKey) {
-      return NextResponse.json(
-        { error: "Stripe secret key is not configured." },
-        { status: 500 }
-      );
-    }
-
     const { userId, userEmail } = await req.json();
     if (!userId || !userEmail) {
       return NextResponse.json(
@@ -19,11 +12,9 @@ export async function POST(req: Request) {
       );
     }
 
-    const stripe = new Stripe(secretKey);
-    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(
-      /\/$/,
-      ""
-    );
+    const appUrl = (
+      process.env.NEXT_PUBLIC_APP_URL || "https://boostout.estelo.eu"
+    ).replace(/\/$/, "");
 
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
@@ -40,9 +31,10 @@ export async function POST(req: Request) {
             currency: "eur",
             product_data: {
               name: "Boost Out Unlimited (Καταναλωτής)",
-              description: "Απεριόριστα εισιτήρια & QR codes κάθε μήνα χωρίς όριο.",
+              description:
+                "Απεριόριστες κρατήσεις & QR codes κάθε μήνα χωρίς όριο.",
             },
-            unit_amount: 300, // €3,00 σε cents
+            unit_amount: CONSUMER_QUOTA.UNLIMITED_STRIPE_CENTS, // €2,99 (299 cents)
             recurring: {
               interval: "month",
             },
