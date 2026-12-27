@@ -1,6 +1,7 @@
-import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import type { Metadata, Viewport } from "next";
+import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -12,10 +13,36 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const metadata = {
-  title: "Boost Out | Eat · Drink · Save — Off-Peak Discounts",
+export const viewport: Viewport = {
+  themeColor: "#0A0A0C",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
+
+export const metadata: Metadata = {
+  title: "Boost Out · Βγες πιο συχνά. Πλήρωσε λιγότερο",
   description:
-    "Δυναμικές εκπτώσεις σε πραγματικό χρόνο για εστιατόρια, καφέ & μπαρ.",
+    "Εκπτώσεις έως 50% σε εστιατόρια, καφέ και μπαρ της πόλης σου σε πραγματικό χρόνο.",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      {
+        url: "/icons/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Boost Out",
+  },
 };
 
 export default function RootLayout({
@@ -29,6 +56,7 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} antialiased bg-surface text-text-main min-h-screen`}
       >
         {children}
+        <PwaInstallPrompt />
       </body>
     </html>
   );
