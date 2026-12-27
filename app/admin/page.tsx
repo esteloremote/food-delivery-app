@@ -229,14 +229,19 @@ export default function AdminDashboardPage() {
     setActionMessage(null);
 
     try {
+      
       await updateDoc(doc(db, "partner_applications", app.id), {
         status: "pre_approved",
         preApprovedAt: serverTimestamp(),
       });
 
+      const idToken = await currentUser?.getIdToken();
       const res = await fetch("/api/send-email", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           type: "pre_approved",
           to: app.email,
@@ -397,9 +402,13 @@ export default function AdminDashboardPage() {
       });
 
       // 6. Αποστολή email ενεργοποίησης
-      await fetch("/api/send-email", {
+      const idToken = await currentUser?.getIdToken();
+      const emailRes = await fetch("/api/send-email", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           type: "account_activated",
           to: cleanEmail,
@@ -411,9 +420,15 @@ export default function AdminDashboardPage() {
         }),
       });
 
-      setActionMessage(
-        `✅ Το κατάστημα "${app.venueName}" ενεργοποιήθηκε (λήξη συνδρομής: ${validUntilStr}) και στάλθηκε email πρόσβασης στο ${cleanEmail}!`
-      );
+      if (!emailRes.ok) {
+        setActionMessage(
+          `⚠️ Το κατάστημα "${app.venueName}" ενεργοποιήθηκε, αλλά το email πρόσβασης απέτυχε. Προσωρινός κωδικός: ${isExistingUser ? "(υπάρχων)" : tempPassword}`
+        );
+      } else {
+        setActionMessage(
+          `✅ Το κατάστημα "${app.venueName}" ενεργοποιήθηκε (λήξη συνδρομής: ${validUntilStr}) και στάλθηκε email πρόσβασης στο ${cleanEmail}!`
+        );
+      }
     } catch (err) {
       console.error(err);
       alert("Σφάλμα κατά την ενεργοποίηση του καταστήματος.");
