@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { checkConsumerTicketQuota, ConsumerQuotaResult } from "@/lib/consumerQuota";
+import {
+  checkConsumerTicketQuota,
+  ConsumerQuotaResult,
+} from "@/lib/consumerQuota";
 
 export function ConsumerPlanCard({
   userId,
@@ -43,41 +46,80 @@ export function ConsumerPlanCard({
 
   if (!quota) return null;
 
-  return (
-    <section className="bg-card border border-border-theme rounded-3xl p-6 shadow-sm space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <span className="text-[10px] font-black uppercase tracking-widest text-brand-text">
-            Πλάνο Εισιτηρίων Boost Out
-          </span>
-          <h2 className="text-base font-black text-text-main mt-0.5">
-            {quota.tier === "unlimited_paid" && "⭐ Unlimited (€2,99/μήνα) — Ενεργό"}
-            {quota.tier === "trial_3m" && "🎉 3 Μήνες Δωρεάν Απεριόριστα"}
-            {quota.tier === "basic_3_per_month" &&
-              `🎟️ Βασικό Πλάνο — Απομένουν ${Math.max(0, (quota.limit ?? 3) - quota.usedThisMonth)} από ${quota.limit} εισιτήρια αυτόν τον μήνα`}
-          </h2>
-          <p className="text-xs text-text-muted mt-1">
-            {quota.tier === "unlimited_paid"
-              ? "Έχεις απεριόριστα εισιτήρια και QR codes κάθε μήνα χωρίς όριο."
-              : quota.tier === "trial_3m"
-              ? "Απολαμβάνεις απεριόριστα εισιτήρια για τους πρώτους 3 μήνες. Μετά ισχύουν 3 εισιτήρια/μήνα ή €2,99/μήνα για απεριόριστα."
-              : "Αναβάθμισε με €2,99/μήνα για απεριόριστα εισιτήρια & QR codes χωρίς μηνιαίο όριο."}
-          </p>
+  if (quota.tier === "unlimited_paid") {
+    return (
+      <div className="bg-[#18181B] border border-[#FF6D00] rounded-2xl p-4 space-y-1">
+        <div className="font-bold text-sm text-white">
+          ♾️ Απεριόριστα εισιτήρια
         </div>
-        {quota.tier === "basic_3_per_month" && (
-        /* {quota.tier !== "unlimited_paid" && ( */
+        <p className="text-xs text-[#9B9BA3]">
+          2,99 € τον μήνα. Κάνε όσες κρατήσεις θες.
+        </p>
+      </div>
+    );
+  }
+
+  const isTrial = quota.tier === "trial_3m";
+  const limit = quota.limit ?? 3;
+  const used = isTrial ? 0 : Math.min(limit, quota.usedThisMonth);
+  const left = Math.max(0, limit - used);
+
+  return (
+    <div
+      className={`bg-[#18181B] rounded-2xl p-4 space-y-2.5 border ${
+        isTrial ? "border-[#FF6D00]" : "border-[#2A2A2E]"
+      }`}
+    >
+      <div className="font-bold text-sm text-white">
+        {isTrial
+          ? "🎉 3 μήνες δωρεάν, απεριόριστα εισιτήρια"
+          : "Τα εισιτήριά σου αυτόν τον μήνα"}
+      </div>
+
+      {/* 3 πράσινες/κόκκινες τελείες */}
+      <div
+        className="flex items-center gap-2.5 py-0.5"
+        role="img"
+        aria-label={`${left} από ${limit} εισιτήρια διαθέσιμα`}
+      >
+        {[0, 1, 2].map((idx) => (
+          <span
+            key={idx}
+            className="w-[22px] h-[22px] rounded-full inline-block"
+            style={{
+              backgroundColor: idx < used ? "#e53935" : "#4caf50",
+            }}
+          />
+        ))}
+      </div>
+
+      {isTrial ? (
+        <p className="text-xs text-[#9B9BA3]">
+          Μετά: 3 εισιτήρια τον μήνα ή 2,99 € τον μήνα για απεριόριστα.
+        </p>
+      ) : (
+        <>
+          <p className="text-xs text-[#9B9BA3]">
+            {left > 0
+              ? `${left} από ${limit} διαθέσιμα`
+              : `Χρησιμοποίησες και τα ${limit} εισιτήρια`}{" "}
+            · πράσινο = διαθέσιμο, κόκκινο = χρησιμοποιήθηκε
+          </p>
+          <p className="text-xs text-[#9B9BA3]">
+            Θέλεις περισσότερα; 2,99 € τον μήνα για απεριόριστα.
+          </p>
           <button
             type="button"
             disabled={loadingCheckout}
             onClick={handleUpgrade}
-            className="px-5 py-3 bg-brand hover:bg-brand-hover text-white font-bold text-xs rounded-xl shadow-sm transition cursor-pointer shrink-0 disabled:opacity-50"
+            className="w-full py-2.5 bg-[#FF6D00] hover:bg-[#F05100] text-black font-bold text-xs rounded-xl transition cursor-pointer disabled:opacity-50"
           >
             {loadingCheckout
               ? "Μετάβαση στο Stripe..."
-              : "⚡ Αναβάθμιση σε Απεριόριστα (€2,99/μήνα)"}
+              : "Απεριόριστα για 2,99 € τον μήνα"}
           </button>
-        )}
-      </div>
-    </section>
+        </>
+      )}
+    </div>
   );
 }

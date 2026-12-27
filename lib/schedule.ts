@@ -1,22 +1,24 @@
 export const DAYS_OF_WEEK = [
-  { key: "Δευτέρα", short: "Δευ", jsDay: 1 },
-  { key: "Τρίτη", short: "Τρί", jsDay: 2 },
-  { key: "Τετάρτη", short: "Τετ", jsDay: 3 },
-  { key: "Πέμπτη", short: "Πέμ", jsDay: 4 },
-  { key: "Παρασκευή", short: "Παρ", jsDay: 5 },
-  { key: "Σάββατο", short: "Σάβ", jsDay: 6 },
-  { key: "Κυριακή", short: "Κυρ", jsDay: 0 },
+  { key: "Δευτέρα", short: "Δευ", jsDay: 1, mondayIndex: 0 },
+  { key: "Τρίτη", short: "Τρί", jsDay: 2, mondayIndex: 1 },
+  { key: "Τετάρτη", short: "Τετ", jsDay: 3, mondayIndex: 2 },
+  { key: "Πέμπτη", short: "Πέμ", jsDay: 4, mondayIndex: 3 },
+  { key: "Παρασκευή", short: "Παρ", jsDay: 5, mondayIndex: 4 },
+  { key: "Σάββατο", short: "Σάβ", jsDay: 6, mondayIndex: 5 },
+  { key: "Κυριακή", short: "Κυρ", jsDay: 0, mondayIndex: 6 },
 ] as const;
 
 export interface ScheduleSlotLike {
   dayOfWeek?: string;
+  days?: number[]; // 0 = Δευτέρα ... 6 = Κυριακή
+  isActive?: boolean;
   specificDate?: string;
   totalTables?: number;
   availableTables?: number;
   dailyBookings?: Record<string, number>;
 }
 
-/** Τοπική ημερομηνία σε μορφή YYYY-MM-DD (χωρίς UTC μετατόπιση) */
+/** Τοπική ημερομηνία σε μορφή YYYY-MM-DD */
 export function getTodayIsoDate(date: Date = new Date()): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
@@ -24,7 +26,7 @@ export function getTodayIsoDate(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-/** Μετατρέπει ελληνική ημερομηνία "19/12/2026" σε "2026-12-19" (για παλιές κρατήσεις) */
+/** Μετατρέπει "19/12/2026" σε "2026-12-19" */
 export function elDateToIso(elDate?: string): string | null {
   if (!elDate) return null;
   const parts = elDate.split("/");
@@ -33,22 +35,49 @@ export function elDateToIso(elDate?: string): string | null {
   return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
 }
 
-/** Επιστρέφει το όνομα της σημερινής ημέρας στα ελληνικά (π.χ. "Σάββατο") */
+/** Επιστρέφει το όνομα της σημερινής ημέρας στα ελληνικά (π.χ. "Κυριακή") */
 export function getTodayGreekDayName(date: Date = new Date()): string {
   const found = DAYS_OF_WEEK.find((d) => d.jsDay === date.getDay());
   return found ? found.key : "Δευτέρα";
 }
 
-/** Ελέγχει αν ένα slot ισχύει σήμερα */
+/** Επιστρέφει index ημέρας με Δευτέρα=0 ... Κυριακή=6 */
+export function getTodayMondayIndex(date: Date = new Date()): number {
+  return (date.getDay() + 6) % 7;
+}
+
+/** Σύνοψη ημερών (π.χ. "Δευ–Παρ", "Σάβ–Κυρ", "Κάθε μέρα") */
+export function formatDaysSummary(days?: number[], fallbackDay?: string): string {
+  if (!days || days.length === 0) {
+    return fallbackDay || "Σήμερα";
+  }
+  const sorted = [...new Set(days)].sort((a, b) => a - b);
+  const key = sorted.join(",");
+  if (key === "0,1,2,3,4,5,6") return "Κάθε μέρα";
+  if (key === "0,1,2,3,4") return "Δευ–Παρ";
+  if (key === "5,6") return "Σάβ–Κυρ";
+  return sorted.map((i) => DAYS_OF_WEEK[i]?.short || "").filter(Boolean).join(", ");
+}
+
+/** Ελέγχει αν ένα slot ισχύει σήμερα και είναι ενεργό */
 export function isSlotActiveToday(
   slot: ScheduleSlotLike,
   todayIso: string = getTodayIsoDate(),
   todayGreekDay: string = getTodayGreekDayName()
 ): boolean {
-  const day = slot.dayOfWeek || "Σήμερα";
+  if (slot.isActive === false) return false;
 
+  // Νέο multi-day format (0=Δευ ... 6=Κυρ)
+  if (Array.isArray(slot.days) && slot.days.length > 0) {
+    const todayIdx =
+      DAYS_OF_WEEK.find((d) => d.key === todayGreekDay)?.mondayIndex ??
+      getTodayMondayIndex();
+    return slot.days.includes(todayIdx);
+  }
+
+  // Συμβατότητα με το μονό πεδίο dayOfWeek
+  const day = slot.dayOfWeek || "Σήμερα";
   if (day === "Σήμερα") {
-    // Παλιά slots χωρίς specificDate εμφανίζονται σήμερα, νέα μόνο στη συγκεκριμένη ημερομηνία
     return !slot.specificDate || slot.specificDate === todayIso;
   }
 
@@ -66,8 +95,10 @@ export function getSlotRemainingTables(
     return Math.max(0, total - slot.dailyBookings[dateIso]);
   }
 
-  // Για επαναλαμβανόμενα εβδομαδιαία slots χωρίς κρατήσεις ακόμα για τη σημερινή ημερομηνία
-  const isRecurring = Boolean(slot.dayOfWeek && slot.dayOfWeek !== "Σήμερα");
+  const isRecurring =
+    (Array.isArray(slot.days) && slot.days.length > 0) ||
+    Boolean(slot.dayOfWeek && slot.dayOfWeek !== "Σήμερα");
+
   if (isRecurring) {
     return total;
   }
@@ -75,7 +106,7 @@ export function getSlotRemainingTables(
   return Math.max(0, slot.availableTables ?? total);
 }
 
-/** Μετατρέπει "HH:MM" σε λεπτά. Για ώρα λήξης, το "00:00" λογίζεται ως 1440 (τέλος ημέρας). */
+/** Μετατρέπει "HH:MM" σε λεπτά. Για ώρα λήξης, το "00:00" λογίζεται ως 1440. */
 export function timeToMinutes(timeStr: string, isEndTime = false): number {
   const parts = timeStr.trim().split(":");
   if (parts.length < 2) return 0;
@@ -86,10 +117,10 @@ export function timeToMinutes(timeStr: string, isEndTime = false): number {
   return h * 60 + m;
 }
 
-/** Ελέγχει αν δύο χρονοθυρίδες (π.χ. "22:00 - 00:00") επικαλύπτονται */
+/** Ελέγχει αν δύο χρονοθυρίδες επικαλύπτονται */
 export function isTimeOverlapping(windowA: string, windowB: string): boolean {
-  const [startAStr, endAStr] = windowA.split("-");
-  const [startBStr, endBStr] = windowB.split("-");
+  const [startAStr, endAStr] = windowA.split(/[-–]/);
+  const [startBStr, endBStr] = windowB.split(/[-–]/);
   if (!startAStr || !endAStr || !startBStr || !endBStr) return false;
 
   const startA = timeToMinutes(startAStr, false);
@@ -100,12 +131,12 @@ export function isTimeOverlapping(windowA: string, windowB: string): boolean {
   return Math.max(startA, startB) < Math.min(endA, endB);
 }
 
-/** Υπολογίζει τη σωστή Date λήξης για countdown (υποστηρίζει λήξη 00:00 / μετά τα μεσάνυχτα) */
+/** Υπολογίζει τη Date λήξης για countdown (υποστηρίζει λήξη 00:00 / μετά τα μεσάνυχτα) */
 export function parseTimeWindowEndDate(
   timeWindow: string,
   now: Date = new Date()
 ): Date | null {
-  const parts = timeWindow.split("-");
+  const parts = timeWindow.split(/[-–]/);
   if (parts.length < 2) return null;
 
   const startMatch = parts[0].trim().match(/^(\d{1,2}):(\d{2})$/);
@@ -123,10 +154,8 @@ export function parseTimeWindowEndDate(
   const target = new Date(now);
   target.setHours(endHour, endMinute, 0, 0);
 
-  // Αν η ώρα λήξης είναι μεσάνυχτα ή μετά τα μεσάνυχτα (π.χ. 22:00 - 00:00 ή 23:00 - 01:00)
   if (endTotal <= startTotal) {
     const nowTotal = now.getHours() * 60 + now.getMinutes();
-    // Αν δεν έχουμε περάσει ακόμα την ώρα λήξης μετά τα μεσάνυχτα, η λήξη είναι αύριο
     if (nowTotal >= endTotal) {
       target.setDate(target.getDate() + 1);
     }
